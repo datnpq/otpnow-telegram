@@ -1,0 +1,16 @@
+{
+  "name": "otpnow-telegram",
+  "version": "1.0.0",
+  "description": "Educational Telegram bot: virtual SMS numbers via the SMSPool API with USDT (BEP20/TRC20) top-ups. Zero runtime dependencies.",
+  "type": "module",
+  "main": "src/index.js",
+  "license": "MIT",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/index.js",
+    "check": "node --disable-warning=ExperimentalWarning scripts/check.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
+  },
+  "keywords": ["telegram-bot", "smspool", "usdt", "bep20", "trc20", "sqlite", "nodejs", "educational"]
+}

@@ -1,0 +1,68 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Bot } from './bot.js';
+import { Database } from './db.js';
+import { usd } from './money.js';
+import { Orders } from './orders.js';
+import { BscScanner } from './payments/bsc.js';
+import { Deposits } from './payments/deposits.js';
+import { TronScanner } from './payments/tron.js';
+import { SmsPool } from './smspool.js';
+import { Telegram } from './telegram.js';
+
+export function createApp(config) {
+  const db = new Database(config.databasePath);
+  const tg = new Telegram(config.telegramToken, config.telegramUrl);
+  const pool = new SmsPool(config.smspoolKey, config.smspoolUrl);
+  const bot = new Bot({ tg, db, pool, config });
+  const alertAdmins = (text, key) => bot.alertAdmins(text, key);
+  const scanners = {
+    ...(config.wallets.bep20 && { bep20: new BscScanner({ address: config.wallets.bep20, rpcUrls: config.bscRpcUrls, db }) }),
+    ...(config.wallets.trc20 && { trc20: new TronScanner({ address: config.wallets.trc20, url: config.tronUrl, apiKey: config.tronKey, db }) }),
+  };
+  const orders = new Orders({ db, pool, config, alertAdmins, notify: (...args) => bot.notifyOrder(...args) });
+  const deposits = new Deposits({ db, config, scanners, alertAdmins, notify: (...args) => bot.notifyDeposit(...args) });
+  bot.attach({ orders, deposits });
+
+  async function checkProviderBalance() {
+    const balance = await pool.balance();
+    if (balance < config.lowBalance) alertAdmins(`🏦 SMSPool balance is low: ${usd(balance)}. Top it up or purchases will fail.`, 'low-balance');
+  }
+  return { db, tg, pool, bot, orders, deposits, checkProviderBalance };
+}
+
+/** Run every loop until the signal aborts. A failing round is logged and retried, never fatal. */
+export async function run(app, signal, { orderMs = 4000, depositMs = 15_000 } = {}) {
+  const pause = (ms) => sleep(ms, undefined, { signal }).catch(() => {});
+  const loop = async (name, ms, fn) => {
+    while (!signal.aborted) {
+      try { await fn(); } catch (error) { console.error(`${name}:`, error.message); }
+      await pause(ms);
+    }
+  };
+  const pending = new Set();
+  const updates = async () => {
+    let offset = 0;
+    while (!signal.aborted) {
+      try {
+        const batch = await app.tg.call('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, { timeoutMs: 40_000 });
+        if (signal.aborted) break; // unconfirmed updates are delivered again after a restart
+        for (const update of batch) {
+          offset = update.update_id + 1;
+          const job = app.bot.dispatch(update).finally(() => pending.delete(job));
+          pending.add(job);
+        }
+      } catch (error) {
+        console.error('getUpdates:', error.message);
+        await pause(3000);
+      }
+    }
+  };
+  const background = [
+    loop('Orders', orderMs, () => app.orders.tick()),
+    loop('Deposits', depositMs, () => app.deposits.tick()),
+    loop('Balance', 600_000, () => app.checkProviderBalance()),
+  ];
+  // Long polling may still hold for up to 25 s; do not make shutdown wait for it.
+  await Promise.race([updates(), new Promise((r) => signal.addEventListener('abort', r, { once: true }))]);
+  await Promise.allSettled([...background, ...pending]);
+}

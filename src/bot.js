@@ -1,0 +1,410 @@
+import { t } from './i18n.js';
+import { fmt, parseUsd, sellPrice, usd } from './money.js';
+import { button, copyButton, esc } from './telegram.js';
+
+export const NETWORKS = { bep20: 'BNB Smart Chain (BEP20)', trc20: 'TRON (TRC20)' };
+// SMSPool service ids shown on the first screen
+const POPULAR = [907, 1012, 395, 329, 457, 924, 948, 671, 1072, 39, 868, 1371];
+const PAGE = 12;
+
+const flag = (iso) => (/^[A-Z]{2}(_|$)/.test(iso) ? String.fromCodePoint(...[...iso.slice(0, 2)].map((c) => 0x1f1a5 + c.charCodeAt(0))) : '🌐');
+const short = (s, n = 28) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const rows = (items, width) => Array.from({ length: Math.ceil(items.length / width) }, (_, i) => items.slice(i * width, (i + 1) * width));
+const minutesLeft = (ts) => Math.max(0, Math.ceil((ts - Date.now()) / 60_000));
+const norm = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+
+export class Bot {
+  #queues = new Map(); // user id -> promise: one user's updates run in order
+  #rate = new Map();
+  #alerts = new Map();
+  #input = new Map(); // user id -> what the next text message means
+
+  constructor({ tg, db, pool, config }) { Object.assign(this, { tg, db, pool, config }); }
+  /** Orders and Deposits need the bot's notifiers, so they are attached afterwards. */
+  attach({ orders, deposits }) { Object.assign(this, { orders, deposits }); }
+
+  // ---------- updates ----------
+
+  dispatch(update) {
+    const from = (update.message ?? update.callback_query)?.from;
+    const chat = (update.message ?? update.callback_query?.message)?.chat;
+    if (!from || from.is_bot || chat?.type !== 'private') return Promise.resolve();
+    const run = (this.#queues.get(from.id) ?? Promise.resolve()).then(() => this.#handle(update, from)).catch((e) => console.error('Update failed:', e.message));
+    this.#queues.set(from.id, run);
+    return run.finally(() => { if (this.#queues.get(from.id) === run) this.#queues.delete(from.id); });
+  }
+
+  async #handle(update, from) {
+    const query = update.callback_query;
+    const ctx = { user: this.#user(from), messageId: query?.message?.message_id ?? null, toast: null };
+    try {
+      if (this.#tooFast(from.id)) ctx.toast = t(ctx.user).slow;
+      else if (ctx.user.banned) await this.#show(ctx, t(ctx.user).banned);
+      else if (query) await this.#callback(ctx, query.data ?? '');
+      else if (update.message.text) await this.#text(ctx, update.message);
+    } catch (error) {
+      console.error('Handler:', error.message);
+      if (query) ctx.toast = t(ctx.user).error;
+      else await this.tg.send(from.id, t(ctx.user).error).catch(() => {});
+    }
+    if (query) await this.tg.call('answerCallbackQuery', { callback_query_id: query.id, ...(ctx.toast && { text: ctx.toast.replace(/<[^>]+>/g, '').slice(0, 200), show_alert: ctx.alert ?? false }) }).catch(() => {});
+  }
+
+  #user(from) {
+    this.db.run(`INSERT INTO users (id, username, name, lang, created_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET username = excluded.username, name = excluded.name`,
+      from.id, from.username ?? null, from.first_name ?? '', from.language_code?.startsWith('vi') ? 'vi' : 'en', Date.now());
+    return this.#load(from.id);
+  }
+  #load(id) { return this.db.get('SELECT * FROM users WHERE id = ?', id); }
+
+  #tooFast(id) {
+    const now = Date.now();
+    if (this.#rate.size > 10_000) this.#rate.clear();
+    const recent = (this.#rate.get(id) ?? []).filter((at) => now - at < 10_000);
+    recent.push(now);
+    this.#rate.set(id, recent.slice(-30));
+    return recent.length > 25;
+  }
+
+  async #show(ctx, text, keyboard) {
+    const sent = ctx.messageId
+      ? await this.tg.edit(ctx.user.id, ctx.messageId, text, keyboard)
+      : await this.tg.send(ctx.user.id, text, keyboard);
+    ctx.messageId = sent.message_id ?? ctx.messageId;
+  }
+
+  async #text(ctx, message) {
+    const text = message.text.trim();
+    if (text.startsWith('/')) return this.#command(ctx, text, message);
+    if (!ctx.user.terms_at) return this.#terms(ctx);
+    const input = this.#input.get(ctx.user.id);
+    if (input?.kind === 'amount') return this.#deposit(ctx, input.network, parseUsd(text.replace(',', '.').replace('$', '')));
+    if (input?.kind === 'country') return this.#countries(ctx, input.serviceId, 0, text);
+    return this.#search(ctx, text);
+  }
+
+  async #command(ctx, text, message) {
+    const [command, ...args] = text.split(/\s+/);
+    const name = command.slice(1).split('@')[0].toLowerCase();
+    if (name === 'id') return this.#show(ctx, `<code>${ctx.user.id}</code>`);
+    if (this.config.adminIds.includes(ctx.user.id) && await this.#admin(ctx, name, args, message)) return undefined;
+    if (!ctx.user.terms_at || name === 'terms') return this.#terms(ctx);
+    return { buy: () => this.#services(ctx), topup: () => this.#networks(ctx), orders: () => this.#orders(ctx) }[name]?.() ?? this.#home(ctx);
+  }
+
+  async #callback(ctx, data) {
+    const [action, a, b] = data.split(':');
+    if (action === 'lang') {
+      this.db.run('UPDATE users SET lang = ? WHERE id = ?', ctx.user.lang === 'vi' ? 'en' : 'vi', ctx.user.id);
+      ctx.user = this.#load(ctx.user.id);
+      return ctx.user.terms_at ? this.#home(ctx) : this.#terms(ctx);
+    }
+    if (action === 'accept') {
+      this.db.run('UPDATE users SET terms_at = ? WHERE id = ? AND terms_at IS NULL', Date.now(), ctx.user.id);
+      return this.#home(ctx);
+    }
+    if (!ctx.user.terms_at) return this.#terms(ctx);
+    switch (action) {
+      case 'buy': return this.#services(ctx);
+      case 's': return this.#countries(ctx, Number(a), Number(b) || 0);
+      case 'c': return this.#confirm(ctx, Number(a), Number(b));
+      case 'q': return this.#purchase(ctx, a);
+      case 'orders': return this.#orders(ctx);
+      case 'o': return this.#order(ctx, a);
+      case 'x': return this.#cancelOrder(ctx, a);
+      case 'topup': return this.#networks(ctx);
+      case 'n': return this.#amounts(ctx, a);
+      case 'd': return this.#deposit(ctx, a, parseUsd(b));
+      case 'check': return this.#checkDeposit(ctx, Number(a));
+      case 'dx': return this.#cancelDeposit(ctx, Number(a));
+      case 'noop': return undefined;
+      default: return this.#home(ctx);
+    }
+  }
+
+  // ---------- screens ----------
+
+  #terms(ctx) {
+    const m = t(ctx.user);
+    return this.#show(ctx, m.terms, [ctx.user.terms_at ? [button(m.menu, 'home')] : [button(m.accept, 'accept')], [button(m.language, 'lang')]]);
+  }
+
+  #home(ctx) {
+    const m = t(ctx.user);
+    this.#input.delete(ctx.user.id);
+    return this.#show(ctx, m.home(esc(ctx.user.name), usd(ctx.user.balance)), [
+      [button(m.buy, 'buy')],
+      [button(m.topup, 'topup'), button(m.orders, 'orders')],
+      [button(m.language, 'lang'), ...(this.config.support ? [{ text: m.support, url: `https://t.me/${this.config.support}` }] : [])],
+    ]);
+  }
+
+  #allowed(service) { return service && !this.config.blockedServices?.test(service.name); }
+  async #service(id) {
+    const service = (await this.pool.services()).find((s) => s.id === id);
+    return this.#allowed(service) ? service : null;
+  }
+  #serviceButtons(services) { return rows(services.map((s) => button(short(s.name.split(' / ')[0]), `s:${s.id}:0`)), 2); }
+
+  async #services(ctx) {
+    const m = t(ctx.user);
+    this.#input.delete(ctx.user.id);
+    const all = await this.pool.services();
+    const popular = POPULAR.map((id) => all.find((s) => s.id === id)).filter((s) => this.#allowed(s));
+    return this.#show(ctx, m.pickService, [...this.#serviceButtons(popular), [button(m.menu, 'home')]]);
+  }
+
+  async #search(ctx, text) {
+    const m = t(ctx.user);
+    const q = norm(text).slice(0, 40);
+    const rank = (s) => (norm(s.name) === q ? 0 : norm(s.name).startsWith(q) ? 1 : 2);
+    const found = (await this.pool.services()).filter((s) => this.#allowed(s) && norm(s.name).includes(q)).sort((a, b) => rank(a) - rank(b)).slice(0, 16);
+    const nav = [button(m.back, 'buy'), button(m.menu, 'home')];
+    if (!found.length) return this.#show(ctx, m.noResults(esc(q)), [nav]);
+    return this.#show(ctx, m.results(esc(q)), [...this.#serviceButtons(found), nav]);
+  }
+
+  #sell(cost) { return sellPrice(cost, this.config.markupPercent, this.config.fixedFee); }
+
+  async #countries(ctx, serviceId, page, filter = '') {
+    const m = t(ctx.user);
+    const service = await this.#service(serviceId);
+    const nav = [button(m.back, 'buy'), button(m.menu, 'home')];
+    if (!service) return this.#show(ctx, m.noCountries, [nav]);
+    const all = await this.pool.countries(serviceId);
+    if (!all.length) return this.#show(ctx, m.noCountries, [nav]);
+    this.#input.set(ctx.user.id, { kind: 'country', serviceId });
+    const q = norm(filter);
+    const list = q ? all.filter((c) => norm(c.name).includes(q) || norm(c.iso) === q).slice(0, PAGE) : all;
+    // No such country: the user is more likely looking for another service.
+    if (!list.length) return this.#search(ctx, filter);
+    const pages = Math.ceil(list.length / PAGE);
+    const p = Math.min(Math.max(0, page), pages - 1);
+    const items = list.slice(p * PAGE, (p + 1) * PAGE).map((c) => button(`${flag(c.iso)} ${usd(this.#sell(c.cost))} · ${short(c.name, 18)}`, `c:${serviceId}:${c.id}`));
+    const pager = pages > 1 ? [[button(p > 0 ? '◀️' : '·', p > 0 ? `s:${serviceId}:${p - 1}` : 'noop'), button(`${p + 1}/${pages}`, 'noop'), button(p < pages - 1 ? '▶️' : '·', p < pages - 1 ? `s:${serviceId}:${p + 1}` : 'noop')]] : [];
+    return this.#show(ctx, m.pickCountry(esc(service.name)), [...rows(items, 2), ...pager, nav]);
+  }
+
+  async #confirm(ctx, serviceId, countryId) {
+    const m = t(ctx.user);
+    const [service, countries, offer] = await Promise.all([this.#service(serviceId), this.pool.countries(serviceId), this.pool.price(serviceId, countryId)]);
+    const country = countries.find((c) => c.id === countryId);
+    const nav = [button(m.back, `s:${serviceId}:0`), button(m.menu, 'home')];
+    if (!service || !country || !offer || offer.stock === 0) return this.#show(ctx, m.noCountries, [nav]);
+    const cheap = this.orders.quote(ctx.user.id, service, country, 'cheap', offer.low);
+    const buttons = [];
+    if (offer.high > offer.low) {
+      const best = this.orders.quote(ctx.user.id, service, country, 'best', offer.high);
+      buttons.push([button(m.cheap(usd(cheap.price)), `q:${cheap.id}`)], [button(m.best(usd(best.price)), `q:${best.id}`)]);
+    } else buttons.push([button(m.only(usd(cheap.price)), `q:${cheap.id}`)]);
+    return this.#show(ctx, m.confirm({
+      service: esc(service.name), country: `${flag(country.iso)} ${esc(country.name)}`, success: offer.successRate,
+      stock: offer.stock?.toLocaleString('en-US') ?? null, balance: usd(ctx.user.balance),
+    }), [...buttons, nav]);
+  }
+
+  async #purchase(ctx, quoteId) {
+    const m = t(ctx.user);
+    const pending = this.orders.buy(ctx.user.id, quoteId, ctx.messageId);
+    // The debit is synchronous, so a double tap already sees a consumed quote here.
+    const placed = this.orders.get(quoteId, ctx.user.id);
+    if (placed?.status === 'buying') await this.#show(ctx, m.buying).catch(() => {});
+    const result = await pending;
+    if (result.error) {
+      ctx.alert = true;
+      if (result.error === 'balance') {
+        ctx.toast = m.poor(usd(result.price));
+        return this.#networks(ctx);
+      }
+      ctx.toast = result.error === 'limit' ? m.limit(this.config.maxActiveOrders) : m.expiredQuote;
+      return undefined;
+    }
+    if (result.reason) {
+      return this.#show(ctx, m.failed[result.reason], [[button(m.again, `s:${result.order.service_id}:0`)], [button(m.menu, 'home')]]);
+    }
+    if (result.order.status === 'buying') return this.#show(ctx, m.buyingLong, [[button(m.orders, 'orders')]]);
+    const card = this.#orderCard(ctx.user, result.order);
+    await this.#show(ctx, card.text, card.keyboard);
+    this.db.run('UPDATE orders SET message_id = ? WHERE id = ?', ctx.messageId, quoteId);
+    return undefined;
+  }
+
+  #orderCard(user, o) {
+    const m = t(user);
+    const text = m.order[o.status]({
+      service: esc(o.service), country: esc(o.country), phone: esc(o.phone), code: esc(o.code), sms: esc(o.sms),
+      price: usd(o.price), minutes: o.expires_at ? minutesLeft(o.expires_at) : 0,
+    });
+    const keyboard = [];
+    if (o.status === 'completed') keyboard.push([copyButton(m.copyCode(o.code), o.code), copyButton(m.copyPhone, o.phone)]);
+    if (o.status === 'active') keyboard.push([copyButton(m.copyPhone, o.phone)], [button(m.refresh, `o:${o.id}`), button(m.cancel, `x:${o.id}`)]);
+    else if (o.status !== 'buying') keyboard.push([button(m.again, `c:${o.service_id}:${o.country_id}`)]);
+    keyboard.push([button(m.orders, 'orders'), button(m.menu, 'home')]);
+    return { text, keyboard };
+  }
+
+  #orders(ctx) {
+    const m = t(ctx.user);
+    this.#input.delete(ctx.user.id);
+    const list = this.orders.recent(ctx.user.id);
+    if (!list.length) return this.#show(ctx, m.noOrders, [[button(m.buy, 'buy')], [button(m.menu, 'home')]]);
+    const icon = { buying: '⏳', active: '📲', completed: '✅', refunded: '↩️' };
+    return this.#show(ctx, m.ordersTitle, [
+      ...list.map((o) => [button(`${icon[o.status]} ${short(o.service.split(' / ')[0], 18)} · ${o.phone ?? short(o.country, 14)} · ${usd(o.price)}`, `o:${o.id}`)]),
+      [button(m.menu, 'home')],
+    ]);
+  }
+
+  #order(ctx, id) {
+    const order = this.orders.get(id, ctx.user.id);
+    if (!order) return this.#orders(ctx);
+    const card = this.#orderCard(ctx.user, order);
+    return this.#show(ctx, card.text, card.keyboard);
+  }
+
+  async #cancelOrder(ctx, id) {
+    const m = t(ctx.user);
+    const order = this.orders.get(id, ctx.user.id);
+    if (!order) return this.#orders(ctx);
+    const result = await this.orders.cancel(order);
+    if (result === 'early') { ctx.toast = m.tooEarly; ctx.alert = true; return undefined; }
+    if (result === 'closed') ctx.toast = m.closed;
+    return this.#order(ctx, id);
+  }
+
+  #networks(ctx) {
+    const m = t(ctx.user);
+    this.#input.delete(ctx.user.id);
+    const networks = this.deposits.networks;
+    if (!networks.length) return this.#show(ctx, m.noNetworks, [[button(m.menu, 'home')]]);
+    return this.#show(ctx, m.pickNetwork(usd(ctx.user.balance)), [
+      ...networks.map((n) => [button(`${n === 'bep20' ? '🟡' : '🔴'} USDT · ${NETWORKS[n]}`, `n:${n}`)]), [button(m.menu, 'home')],
+    ]);
+  }
+
+  #amounts(ctx, network) {
+    const m = t(ctx.user);
+    if (!this.deposits.networks.includes(network)) return this.#networks(ctx);
+    this.#input.set(ctx.user.id, { kind: 'amount', network });
+    const presets = [5, 10, 20, 50, 100, 200].filter((v) => v * 1e6 >= this.config.minDeposit && v * 1e6 <= this.config.maxDeposit);
+    return this.#show(ctx, m.pickAmount(NETWORKS[network], usd(this.config.minDeposit), usd(this.config.maxDeposit)),
+      [...rows(presets.map((v) => button(`$${v}`, `d:${network}:${v}`)), 3), [button(m.back, 'topup')]]);
+  }
+
+  async #deposit(ctx, network, amount) {
+    const m = t(ctx.user);
+    if (!this.deposits.networks.includes(network)) return this.#networks(ctx);
+    if (amount === null || amount < this.config.minDeposit || amount > this.config.maxDeposit) {
+      return this.#show(ctx, m.badAmount(usd(this.config.minDeposit), usd(this.config.maxDeposit)), [[button(m.back, 'topup')]]);
+    }
+    this.#input.delete(ctx.user.id);
+    const { deposit, error } = this.deposits.create(ctx.user.id, network, amount);
+    if (error) return this.#show(ctx, m.tooManyDeposits, [[button(m.menu, 'home')]]);
+    const address = this.config.wallets[network];
+    await this.#show(ctx, m.deposit({ network: NETWORKS[network], amount: fmt(deposit.amount), address, minutes: minutesLeft(deposit.expires_at) }), [
+      [copyButton(m.copyAmount, fmt(deposit.amount)), copyButton(m.copyAddress, address)],
+      [button(m.paid, `check:${deposit.id}`)], [button(m.cancelDeposit, `dx:${deposit.id}`)],
+    ]);
+    this.db.run('UPDATE deposits SET message_id = ? WHERE id = ?', ctx.messageId, deposit.id);
+    return undefined;
+  }
+
+  async #checkDeposit(ctx, id) {
+    const m = t(ctx.user);
+    const deposit = this.deposits.get(id, ctx.user.id);
+    if (!deposit) return this.#home(ctx);
+    if (deposit.status !== 'paid') await this.deposits.scan(deposit.network);
+    // A match has already rewritten this message through notifyDeposit().
+    if (this.deposits.get(id, ctx.user.id).status !== 'paid') { ctx.toast = m.notYet; ctx.alert = true; }
+    return undefined;
+  }
+
+  #cancelDeposit(ctx, id) {
+    const m = t(ctx.user);
+    return this.deposits.cancel(id, ctx.user.id) ? this.#show(ctx, m.depositCancelled, [[button(m.topup, 'topup')], [button(m.menu, 'home')]]) : this.#home(ctx);
+  }
+
+  // ---------- notifications from the background loops ----------
+
+  async notifyOrder(event, order, reason) {
+    const user = this.#load(order.user_id);
+    const m = t(user);
+    const card = reason ? { text: m.failed[reason], keyboard: [[button(m.menu, 'home')]] } : this.#orderCard(user, order);
+    try {
+      if (order.message_id) await this.tg.edit(user.id, order.message_id, card.text, card.keyboard);
+      else await this.tg.send(user.id, card.text, card.keyboard);
+      // Edits are silent, so a code also gets its own message.
+      if (event === 'code') await this.tg.send(user.id, m.codeArrived(esc(order.service), esc(order.code)), [[copyButton(m.copyCode(order.code), order.code)]]);
+    } catch (error) { console.error('Notify:', error.message); }
+  }
+
+  async notifyDeposit(event, deposit) {
+    const user = this.#load(deposit.user_id);
+    const m = t(user);
+    const done = [[button(m.buy, 'buy')], [button(m.menu, 'home')]];
+    try {
+      if (event === 'expired') {
+        if (deposit.message_id) await this.tg.edit(user.id, deposit.message_id, m.depositExpired(fmt(deposit.amount)), [[button(m.topup, 'topup')], [button(m.menu, 'home')]]);
+        return;
+      }
+      if (deposit.message_id) await this.tg.call('deleteMessage', { chat_id: user.id, message_id: deposit.message_id }).catch(() => {});
+      await this.tg.send(user.id, m.depositPaid(usd(deposit.amount), usd(user.balance)), done);
+    } catch (error) { console.error('Notify:', error.message); }
+  }
+
+  /** With a key, the same alert is sent at most once an hour. */
+  alertAdmins(text, key) {
+    console.warn(text);
+    if (key) {
+      if (Date.now() - (this.#alerts.get(key) ?? 0) < 3_600_000) return;
+      this.#alerts.set(key, Date.now());
+    }
+    for (const id of this.config.adminIds) this.tg.send(id, esc(text)).catch((e) => console.error('Alert:', e.message));
+  }
+
+  // ---------- admin ----------
+
+  async #admin(ctx, name, args, message) {
+    const reply = (text) => this.#show(ctx, text).then(() => true);
+    const target = Number(args[0]);
+    switch (name) {
+      case 'admin':
+        return reply('🛠 <b>Admin</b>\n/stats\n/user ID\n/credit ID AMOUNT (negative to debit)\n/assign TXID USER_ID\n/ban ID · /unban ID');
+      case 'stats': {
+        const users = this.db.get('SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS owed FROM users');
+        const sold = this.db.get("SELECT COUNT(*) AS n, COALESCE(SUM(price), 0) AS revenue, COALESCE(SUM(cost), 0) AS cost FROM orders WHERE status = 'completed'");
+        const open = this.db.get("SELECT COUNT(*) AS n FROM orders WHERE status IN ('buying','active')");
+        const paid = this.db.get("SELECT COALESCE(SUM(delta), 0) AS total FROM ledger WHERE kind = 'deposit'");
+        const balance = await this.pool.balance().then(usd, () => 'unreachable');
+        return reply(`📊 <b>Stats</b>\n\n👥 Users: <b>${users.n}</b>\n💰 Owed to users: <b>${usd(users.owed)}</b>\n💳 Deposits: <b>${usd(paid.total)}</b>\n✅ Completed: <b>${sold.n}</b> · ⏳ Open: <b>${open.n}</b>\n📈 Revenue ${usd(sold.revenue)} − cost ${usd(sold.cost)} = <b>${usd(sold.revenue - sold.cost)}</b>\n\n🏦 SMSPool balance: <b>${balance}</b>`);
+      }
+      case 'user': {
+        const u = this.#load(target || 0);
+        if (!u) return reply('User not found.');
+        const log = this.db.all('SELECT * FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT 8', u.id);
+        return reply(`👤 <code>${u.id}</code> ${esc(u.name)} ${u.username ? `@${esc(u.username)}` : ''}${u.banned ? ' ⛔️' : ''}\n💰 ${usd(u.balance)}\n\n${log.map((l) => `${new Date(l.created_at).toISOString().slice(0, 16)} ${l.kind} ${usd(l.delta)}`).join('\n')}`);
+      }
+      case 'credit': {
+        const amount = parseUsd(args[1] ?? '');
+        const user = this.#load(target || 0);
+        if (!user || !amount) return reply('Usage: /credit ID AMOUNT');
+        if (user.balance + amount < 0) return reply(`Balance is only ${usd(user.balance)}.`);
+        const balance = this.db.tx(() => this.db.move(user.id, amount, 'admin', `${ctx.user.id}:${message.message_id}`));
+        await this.tg.send(user.id, t(user).creditNotice(usd(amount), usd(balance))).catch(() => {});
+        return reply(`Done. New balance: ${usd(balance)}`);
+      }
+      case 'assign': {
+        const amount = this.deposits.assign(args[0] ?? '', Number(args[1]) || 0);
+        if (amount === null) return reply('No unassigned transfer with that txid, or unknown user.');
+        const user = this.#load(Number(args[1]));
+        await this.tg.send(user.id, t(user).depositPaid(usd(amount), usd(user.balance))).catch(() => {});
+        return reply(`Credited ${usd(amount)}.`);
+      }
+      case 'ban': case 'unban':
+        if (this.config.adminIds.includes(target)) return reply('Admins cannot be banned.');
+        return reply(this.db.run('UPDATE users SET banned = ? WHERE id = ?', name === 'ban' ? 1 : 0, target || 0) ? 'Done.' : 'User not found.');
+      default: return false;
+    }
+  }
+}

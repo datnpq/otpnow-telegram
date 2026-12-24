@@ -1,0 +1,98 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY, username TEXT, name TEXT, lang TEXT NOT NULL DEFAULT 'en',
+  balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
+  banned INTEGER NOT NULL DEFAULT 0, terms_at INTEGER, created_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS ledger (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  delta INTEGER NOT NULL, balance_after INTEGER NOT NULL,
+  kind TEXT NOT NULL, ref TEXT NOT NULL, created_at INTEGER NOT NULL,
+  UNIQUE (kind, ref)
+) STRICT;
+CREATE TABLE IF NOT EXISTS quotes (
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, service_id INTEGER NOT NULL, service TEXT NOT NULL,
+  country_id INTEGER NOT NULL, country TEXT NOT NULL, tier TEXT NOT NULL,
+  cost INTEGER NOT NULL, price INTEGER NOT NULL, created_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  service_id INTEGER NOT NULL, service TEXT NOT NULL, country_id INTEGER NOT NULL, country TEXT NOT NULL,
+  tier TEXT NOT NULL, max_cost INTEGER NOT NULL, cost INTEGER, price INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('buying','active','completed','refunded')),
+  provider_id TEXT, phone TEXT, code TEXT, sms TEXT, message_id INTEGER,
+  expires_at INTEGER, created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS orders_status ON orders(status);
+CREATE INDEX IF NOT EXISTS orders_user ON orders(user_id, created_at);
+CREATE TABLE IF NOT EXISTS deposits (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  network TEXT NOT NULL, amount INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','expired','cancelled','paid')),
+  txid TEXT, message_id INTEGER, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS deposits_match ON deposits(network, amount, created_at);
+CREATE TABLE IF NOT EXISTS transfers (
+  key TEXT PRIMARY KEY, network TEXT NOT NULL, txid TEXT NOT NULL, sender TEXT NOT NULL,
+  amount INTEGER NOT NULL, user_id INTEGER, created_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+`;
+
+export class Database {
+  #db;
+  #statements = new Map();
+
+  constructor(path) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.#db = new DatabaseSync(path);
+    this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+    this.#db.exec(SCHEMA);
+  }
+
+  #prepare(sql) {
+    let s = this.#statements.get(sql);
+    if (!s) this.#statements.set(sql, (s = this.#db.prepare(sql)));
+    return s;
+  }
+  get(sql, ...args) { return this.#prepare(sql).get(...args); }
+  all(sql, ...args) { return this.#prepare(sql).all(...args); }
+  /** Returns the number of changed rows. */
+  run(sql, ...args) { return Number(this.#prepare(sql).run(...args).changes); }
+  close() { this.#db.close(); }
+
+  /** Synchronous transaction: nothing else in the process can interleave with fn. */
+  tx(fn) {
+    this.#db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      this.#db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.#db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  getMeta(key) { return this.get('SELECT value FROM meta WHERE key = ?', key)?.value ?? null; }
+  setMeta(key, value) {
+    this.run('INSERT INTO meta VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, String(value));
+  }
+
+  /**
+   * The only way a balance changes. Call inside tx(). (kind, ref) is unique, so the same
+   * event can never be applied twice, and CHECK (balance >= 0) makes overdrafts impossible.
+   */
+  move(userId, delta, kind, ref) {
+    if (!Number.isSafeInteger(delta)) throw new Error('Invalid amount');
+    if (!this.run('UPDATE users SET balance = balance + ? WHERE id = ?', delta, userId)) throw new Error('Unknown user');
+    const { balance } = this.get('SELECT balance FROM users WHERE id = ?', userId);
+    this.run('INSERT INTO ledger (user_id, delta, balance_after, kind, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      userId, delta, balance, kind, ref, Date.now());
+    return balance;
+  }
+}
