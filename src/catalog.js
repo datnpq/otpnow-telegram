@@ -7,6 +7,12 @@ const SERVICES = { 395: 'go', 329: 'fb', 671: 'dr', 39: 'am', 1072: 'mm', 1371: 
 const COUNTRIES = {
   Czech: 'Czech Republic', USA: 'United States', UAE: 'United Arab Emirates', Salvador: 'El Salvador', Papua: 'Papua New Guinea',
 };
+/** Names that differ from the ones JavaScript knows. */
+const ISO = {
+  'Hong Kong': 'HK', Macao: 'MO', Macau: 'MO', Myanmar: 'MM', Turkey: 'TR', 'Czech Republic': 'CZ', 'Ivory Coast': 'CI', Bosnia: 'BA',
+  Palestine: 'PS', Swaziland: 'SZ', Congo: 'CG', 'DR Congo': 'CD', 'Antigua and Barbuda': 'AG', 'Trinidad and Tobago': 'TT',
+  'Saint Lucia': 'LC', 'Saint Kitts and Nevis': 'KN', 'Saint Vincent and the Grenadines': 'VC', 'Sao Tome and Principe': 'ST',
+};
 /** Countries unknown to SMSPool get ids above this. */
 const HERO_ONLY = 100_000;
 
@@ -16,7 +22,11 @@ function iso(name) {
     isoByName = new Map();
     const names = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
     const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
-    for (const a of letters) for (const b of letters) if (names.of(a + b)) isoByName.set(norm(names.of(a + b)), a + b);
+    for (const a of letters) for (const b of letters) if (names.of(a + b)) {
+      // Canonical codes only: "UK" is an alias of GB.
+      isoByName.set(norm(names.of(a + b)), new Intl.Locale(`und-${a + b}`).region);
+    }
+    for (const [other, code] of Object.entries(ISO)) isoByName.set(norm(other), code);
   }
   return isoByName.get(norm(name)) ?? '';
 }

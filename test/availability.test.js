@@ -81,3 +81,14 @@ test('Thai numbers are not sold by either provider, unless the setting is change
   assert.doesNotMatch(labels(), /Indonesia|United States/);
   assert.deepEqual(loadConfig({ TELEGRAM_BOT_TOKEN: 'x', SMSPOOL_API_KEY: 'y' }).blockedCountries, ['TH']);
 });
+
+test('blocked countries are recognised by name when only the second provider has them', async () => {
+  await setup();
+  const { Catalog } = await import('../src/catalog.js');
+  const sold = ['Hong Kong', 'United Kingdom', 'Russia', 'South Korea', 'China', 'Vietnam', 'Indonesia'];
+  const catalog = new Catalog({
+    smspool: { countries: async () => { throw new Error('down'); } },
+    herosms: { services: async () => [{ id: 'tg', name: 'Telegram' }], countries: async () => sold.map((name, id) => ({ id, name, cost: 1 })) },
+  }, ['HK', 'GB', 'RU', 'KR', 'CN', 'VN']);
+  assert.deepEqual((await catalog.countries({ id: 907, name: 'Telegram' })).map((c) => c.name), ['Indonesia']);
+});

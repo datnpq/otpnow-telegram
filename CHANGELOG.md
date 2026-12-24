@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Fix: Hong Kong and United Kingdom numbers of HeroSMS could escape `BLOCKED_COUNTRIES`
+
 ## 1.3.0
 
 - Pause mode: `/pause`, `/resume` or `PAUSED=true` stop new purchases and top-ups while open ones finish
