@@ -101,7 +101,7 @@ Mỗi token chỉ chạy **một** nơi: Cloudflare hoặc server riêng.
 
 **Mua số.** Trừ tiền trước, rồi gọi SMSPool với một `Idempotency-Key`. Nếu mạng lỗi giữa chừng, kết quả được coi là *chưa rõ* và bot gửi lại với đúng khoá đó, nên không bao giờ mua hai lần. Chỉ hoàn tiền khi chắc chắn thất bại, hoặc sau 10 phút không có phản hồi rõ ràng (kèm cảnh báo cho admin). HeroSMS không có khoá này nên bot không bao giờ hỏi lại lần hai: khách được hoàn tiền ngay, còn số lỡ mua sẽ được HeroSMS tự hoàn sau 20 phút.
 
-**Nạp tiền.** Mỗi yêu cầu có một số tiền duy nhất, ví dụ `9.997359` thay vì `10`. Khi đúng số đó về ví, bot biết là của ai. Bot kiểm tra địa chỉ contract USDT nên token giả không qua được. Chuyển trễ vẫn được tự động cộng trong 24 giờ; chuyển sai số tiền thì admin nhận cảnh báo.
+**Nạp tiền.** Mỗi yêu cầu có một số tiền duy nhất, ví dụ `10.002641` thay vì `10`. Khi đúng số đó về ví, bot biết là của ai. Bot kiểm tra địa chỉ contract USDT nên token giả không qua được. Chuyển trễ vẫn được tự động cộng trong 24 giờ; chuyển sai số tiền thì admin nhận cảnh báo.
 
 Sơ đồ chi tiết nằm trong [README tiếng Anh](README.md#-how-it-works), cấu hình đầy đủ trong [`.env.example`](.env.example).
 

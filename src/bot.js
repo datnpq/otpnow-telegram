@@ -351,7 +351,7 @@ export class Bot {
     const { deposit, error } = this.deposits.create(ctx.user.id, network, amount);
     if (error) return this.#show(ctx, m.tooManyDeposits, [[button(m.menu, 'home')]]);
     const address = this.config.wallets[network];
-    const text = m.deposit({ network: NETWORKS[network], amount: fmt(deposit.amount), round: fmt(Math.ceil(deposit.amount / 10_000) * 10_000), address, left: this.#left(ctx.user, deposit.expires_at) });
+    const text = m.deposit({ network: NETWORKS[network], amount: fmt(deposit.amount), round: fmt(Math.floor(deposit.amount / 10_000) * 10_000), address, left: this.#left(ctx.user, deposit.expires_at) });
     const keyboard = [
       [copyButton(m.copyAmount, fmt(deposit.amount)), copyButton(m.copyAddress, address)],
       [button(m.paid, `check:${deposit.id}`, 'success')], [button(m.cancelDeposit, `dx:${deposit.id}`, 'danger')],

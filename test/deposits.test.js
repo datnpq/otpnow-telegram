@@ -23,7 +23,7 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
 
 test('BEP20 payment is credited once, with the amount that arrived', async () => {
   const d = await request('BEP20');
-  assert.ok(d.amount < 10_000_000 && d.amount > 9_990_000);
+  assert.ok(d.amount > 10_000_000 && d.amount < 10_010_000);
   assert.ok(user.last().text.includes(WALLET.bep20));
   h.state.head = 1010;
   h.state.logs = [bscLog(d.amount)];
@@ -109,7 +109,7 @@ test('typed amounts are validated', async () => {
   await user.say('/topup'); await user.tap('BEP20');
   for (const bad of ['abc', '0.5', '99999', '-5']) { await user.say(bad); assert.match(user.last().text, /between/); }
   await user.say('25,5');
-  assert.ok(latest().amount > 25_490_000 && latest().amount < 25_500_000);
+  assert.ok(latest().amount > 25_500_000 && latest().amount < 25_510_000);
 });
 
 test('a deposit made before the very first scan is found', async () => {
@@ -166,6 +166,7 @@ test('a rounded payment is credited by an admin with one tap, once', async () =>
   await other.say('/start'); await other.tap('I agree');
   await other.press('d:bep20:50');
   const d = await request('BEP20', '$5');
+  assert.ok(d.amount > 5_000_000 && d.amount < 5_010_000, 'never less than what was asked for');
   assert.match(user.last().text, /Do not round it to 5\.00/);
   const card = user.last().id;
   h.state.head = 1010;

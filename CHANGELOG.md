@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1
+
+- Payment amounts are now slightly above the round figure (5.001234) instead of below it
+
 ## 1.6.0
 
 - Unmatched payments come with a button for each likely payer: one tap credits them; `/unmatched` lists what is left

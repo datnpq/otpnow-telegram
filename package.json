@@ -1,6 +1,6 @@
 {
   "name": "otpnow-telegram",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Educational Telegram bot: virtual SMS numbers via the SMSPool and HeroSMS APIs with USDT (BEP20/TRC20) top-ups. Zero runtime dependencies.",
   "type": "module",
   "main": "src/index.js",

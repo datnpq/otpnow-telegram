@@ -8,7 +8,7 @@ const NEAR = 1_500_000;
 
 /**
  * One wallet per network, no private keys on the server. Each deposit gets its own exact
- * amount (up to 0.009999 USDT below the round figure), which identifies the payer.
+ * amount (up to 0.009999 USDT above the round figure), which identifies the payer.
  */
 export class Deposits {
   #running = new Map();
@@ -27,7 +27,7 @@ export class Deposits {
       const { n } = this.db.get('SELECT COUNT(*) AS n FROM deposits WHERE user_id = ? AND created_at > ?', userId, now - 3_600_000);
       if (n >= MAX_PER_HOUR) return { error: 'limit' };
       for (let attempt = 0; attempt < 50; attempt++) {
-        const amount = base - randomInt(1, 10_000);
+        const amount = base + randomInt(1, 10_000);
         if (this.db.get('SELECT 1 FROM deposits WHERE network = ? AND amount = ? AND created_at > ?', network, amount, now - MATCH_WINDOW - 3_600_000)) continue;
         this.db.run("UPDATE deposits SET status = 'cancelled' WHERE user_id = ? AND status = 'pending'", userId);
         const { id } = this.db.get(`INSERT INTO deposits (user_id, network, amount, status, created_at, expires_at)

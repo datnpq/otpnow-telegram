@@ -155,7 +155,7 @@ stateDiagram-v2
 
 ### Paying: the amount is the identity
 
-Every request gets a unique amount, such as `9.997359` instead of `10`. When exactly that amount reaches your wallet, the bot knows whose it is.
+Every request gets a unique amount, such as `10.002641` instead of `10`. When exactly that amount reaches your wallet, the bot knows whose it is.
 
 ```mermaid
 sequenceDiagram
@@ -163,13 +163,13 @@ sequenceDiagram
     participant B as Bot
     participant C as Blockchain
     U->>B: Add 10 USDT (BEP20)
-    B->>B: Reserve a unique amount: 9.997359
-    B-->>U: Send exactly 9.997359 to the wallet
+    B->>B: Reserve a unique amount: 10.002641
+    B-->>U: Send exactly 10.002641 to the wallet
     U->>C: Transfer USDT
     loop every 15 seconds
         B->>C: New finalized transfers?
     end
-    C-->>B: 9.997359 USDT received
+    C-->>B: 10.002641 USDT received
     B->>B: Credit once (unique transaction key)
     B-->>U: 🎉 Balance updated
 ```
