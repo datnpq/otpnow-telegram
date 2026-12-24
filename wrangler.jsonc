@@ -10,7 +10,8 @@
   "preview_urls": false,
   "durable_objects": { "bindings": [{ "name": "BOT", "class_name": "BotObject" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotObject"] }],
-  // Restarts the alarm chain should it ever stop.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Alarms keep the bot running. Optional safety net that restarts them should they ever stop
+  // (the free plan allows 5 cron triggers per account):
+  // "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true }
 }
