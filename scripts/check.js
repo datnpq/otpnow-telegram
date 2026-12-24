@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs';
 import { loadConfig } from '../src/config.js';
 import { Database } from '../src/db.js';
+import { HeroSms } from '../src/herosms.js';
 import { usd } from '../src/money.js';
 import { BscScanner } from '../src/payments/bsc.js';
 import { nodeDriver } from '../src/sqlite-node.js';
@@ -19,6 +20,11 @@ const checks = {
   Telegram: async () => `@${(await new Telegram(config.telegramToken, config.telegramUrl).call('getMe')).username}`,
   'SMSPool key': async () => `balance ${usd(await pool.balance())}`,
   'SMSPool catalogue': async () => `${(await pool.services()).length} services`,
+  HeroSMS: async () => {
+    if (!config.herosmsKey) return 'disabled';
+    const hero = new HeroSms(config.herosmsKey, config.herosmsUrl);
+    return `balance ${usd(await hero.balance())}, ${(await hero.services()).length} services, Telegram in ${(await hero.countries('tg')).length} countries`;
+  },
   Admins: async () => `${config.adminIds.length || 'NONE: set ADMIN_IDS'}`,
   BEP20: async () => {
     if (!config.wallets.bep20) return 'disabled';

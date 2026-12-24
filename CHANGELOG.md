@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- HeroSMS as an optional second provider: prices of both are compared, and one being down does not affect the other
+- Purchases at a provider without idempotency keys are never repeated; an unclear outcome is refunded at once
+- Payment requests come with a QR code of the wallet address, generated locally
+- Payment text says clearly that network and withdrawal fees are paid by the sender
+- More wallet and telecom services are blocked by default
+- Existing databases are upgraded automatically
+
 ## 1.1.0
 
 - Run on Cloudflare: webhook Worker plus a Durable Object with SQLite and alarms

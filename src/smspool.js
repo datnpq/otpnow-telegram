@@ -1,18 +1,5 @@
-import { fetchJson } from './http.js';
+import { Cache, fetchJson, ProviderError } from './http.js';
 import { parseUsd } from './money.js';
-
-/**
- * `definite` means SMSPool answered and nothing was bought or changed. Anything else
- * (timeout, 5xx, malformed reply) is an UNKNOWN outcome and must be retried with the
- * same idempotency key, never refunded straight away.
- */
-export class SmsPoolError extends Error {
-  constructor(message, { type = null, definite = false } = {}) {
-    super(message);
-    this.type = type;
-    this.definite = definite;
-  }
-}
 
 const plain = (html) => String(html ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const realCode = (code) => (code && String(code) !== '0' ? String(code) : null);
@@ -24,7 +11,10 @@ export function errorType(body) {
 }
 
 export class SmsPool {
-  #key; #url; #cache = new Map();
+  name = 'SMSPool';
+  /** An unknown purchase outcome is resolved by repeating the request with the same key. */
+  idempotent = true;
+  #key; #url; #cache = new Cache();
   constructor(key, url) { this.#key = key; this.#url = url; }
 
   async #request(path, params = {}, { method = 'POST', headers = {}, timeoutMs } = {}) {
@@ -35,46 +25,32 @@ export class SmsPool {
         ...(method === 'POST' && { body: new URLSearchParams(params) }),
       }));
     } catch (error) {
-      throw new SmsPoolError(`${path}: ${error.name === 'TimeoutError' ? 'timed out' : 'network error'}`);
+      throw new ProviderError(`${path}: ${error.name === 'TimeoutError' ? 'timed out' : 'network error'}`);
     }
-    if (body === null || status >= 500 || status === 409) throw new SmsPoolError(`${path}: HTTP ${status}`);
+    if (body === null || status >= 500 || status === 409) throw new ProviderError(`${path}: HTTP ${status}`);
     return { status, body };
-  }
-
-  async #cached(key, ttlMs, load) {
-    const hit = this.#cache.get(key);
-    if (hit && hit.until > Date.now()) return hit.value;
-    try {
-      const value = await load();
-      if (this.#cache.size > 2000) this.#cache.clear();
-      this.#cache.set(key, { value, until: Date.now() + ttlMs });
-      return value;
-    } catch (error) {
-      if (hit) return hit.value; // stale catalogue beats no catalogue; quotes are re-priced anyway
-      throw error;
-    }
   }
 
   async #list(path, params, options) {
     const { body } = await this.#request(path, params, options);
-    if (!Array.isArray(body)) throw new SmsPoolError(`${path}: ${plain(body.message) || 'unexpected reply'}`, { definite: true });
+    if (!Array.isArray(body)) throw new ProviderError(`${path}: ${plain(body.message) || 'unexpected reply'}`, { definite: true });
     return body;
   }
 
   async balance() {
     const { body } = await this.#request('/request/balance');
     const balance = parseUsd(body.balance);
-    if (balance === null) throw new SmsPoolError(plain(body.message) || 'no balance in reply', { type: body.type, definite: true });
+    if (balance === null) throw new ProviderError(plain(body.message) || 'no balance in reply', { type: body.type, definite: true });
     return balance;
   }
 
   services() {
-    return this.#cached('services', 3_600_000, async () =>
+    return this.#cache.get('services', 3_600_000, async () =>
       (await this.#list('/service/retrieve_all', {}, { method: 'GET' })).map((s) => ({ id: Number(s.ID), name: s.name })));
   }
 
   countries(serviceId) {
-    return this.#cached(`countries:${serviceId}`, 300_000, async () =>
+    return this.#cache.get(`countries:${serviceId}`, 300_000, async () =>
       (await this.#list('/request/suggested_countries', { service: serviceId }))
         .map((c) => ({ id: Number(c.country_id), name: c.name, iso: String(c.short_name ?? ''), cost: parseUsd(c.price) }))
         .filter((c) => c.cost > 0)
@@ -111,7 +87,7 @@ export class SmsPool {
       };
     }
     // Only an explicit failure proves that nothing was bought.
-    throw new SmsPoolError(plain(body.message) || `HTTP ${status}`, { type: errorType(body), definite: body.success !== undefined && Number(body.success) === 0 });
+    throw new ProviderError(plain(body.message) || `HTTP ${status}`, { type: errorType(body), definite: body.success !== undefined && Number(body.success) === 0 });
   }
 
   /** Map of provider order id -> { code, sms }. One request covers every order. */

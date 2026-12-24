@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { ProviderError } from './http.js';
 import { sellPrice, usd } from './money.js';
 
 const QUOTE_TTL = 10 * 60_000;
@@ -15,8 +16,8 @@ export class Orders {
   #inFlight = new Set();
   #lastCheck = new Map();
 
-  constructor({ db, pool, config, notify, alertAdmins }) {
-    Object.assign(this, { db, pool, config, notify, alertAdmins });
+  constructor({ db, pools, config, notify, alertAdmins }) {
+    Object.assign(this, { db, pools, config, notify, alertAdmins });
   }
 
   get(id, userId) { return this.db.get('SELECT * FROM orders WHERE id = ? AND user_id = ?', id, userId); }
@@ -25,12 +26,13 @@ export class Orders {
   }
 
   /** Prices live on the server: callback data only carries an unguessable quote id. */
-  quote(userId, service, country, tier, cost) {
+  quote(userId, service, country, offer, tier, cost) {
     const id = randomBytes(9).toString('base64url');
     const price = sellPrice(cost, this.config.markupPercent, this.config.fixedFee);
     this.db.run('DELETE FROM quotes WHERE created_at < ?', Date.now() - QUOTE_TTL);
-    this.db.run('INSERT INTO quotes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      id, userId, service.id, service.name, country.id, country.name, tier, cost, price, Date.now());
+    this.db.run(`INSERT INTO quotes (id, user_id, service_id, service, country_id, country, tier, cost, price, created_at, provider, service_ref, country_ref)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, userId, service.id, service.name, country.id, country.name, tier, cost, price, Date.now(), offer.provider, String(offer.serviceRef), String(offer.countryRef));
     return { id, price };
   }
 
@@ -47,9 +49,9 @@ export class Orders {
       if (n >= this.config.maxActiveOrders) return { error: 'limit' };
       if (this.db.get('SELECT balance FROM users WHERE id = ?', userId).balance < q.price) return { error: 'balance', price: q.price };
       this.db.run('DELETE FROM quotes WHERE id = ?', q.id);
-      this.db.run(`INSERT INTO orders (id, user_id, service_id, service, country_id, country, tier, max_cost, price, status, message_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'buying', ?, ?)`,
-        q.id, userId, q.service_id, q.service, q.country_id, q.country, q.tier, q.cost, q.price, messageId ?? null, Date.now());
+      this.db.run(`INSERT INTO orders (id, user_id, service_id, service, country_id, country, tier, max_cost, price, status, message_id, created_at, provider, service_ref, country_ref)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'buying', ?, ?, ?, ?, ?)`,
+        q.id, userId, q.service_id, q.service, q.country_id, q.country, q.tier, q.cost, q.price, messageId ?? null, Date.now(), q.provider, q.service_ref, q.country_ref);
       this.db.move(userId, -q.price, 'order', q.id);
       return {};
     });
@@ -58,13 +60,23 @@ export class Orders {
     return { order: this.get(quoteId, userId), reason };
   }
 
-  /** Returns a failure reason when the order was refunded, otherwise undefined. */
-  async #purchase(order) {
+  /**
+   * Returns a failure reason when the order was refunded, otherwise undefined.
+   *
+   * After an unknown outcome an idempotent provider is simply asked again. A provider without
+   * idempotency keys must never be asked twice: the customer is refunded, and a number that was
+   * bought after all gets no code, so the provider refunds it by itself.
+   */
+  async #purchase(order, { retry = false } = {}) {
     if (this.#inFlight.has(order.id)) return undefined;
     this.#inFlight.add(order.id);
+    const pool = this.pools[order.provider];
+    const provider = pool?.name ?? order.provider;
     try {
-      const n = await this.pool.purchase({
-        serviceId: order.service_id, countryId: order.country_id, maxCost: order.max_cost,
+      if (!pool) throw new ProviderError('no longer configured', { definite: true });
+      if (retry && !pool.idempotent) throw new ProviderError('interrupted while buying');
+      const n = await pool.purchase({
+        serviceId: order.service_ref ?? order.service_id, countryId: order.country_ref ?? order.country_id, maxCost: order.max_cost,
         best: order.tier === 'best', idempotencyKey: `otpnow-${order.id}`,
       });
       this.db.run("UPDATE orders SET status = 'active', provider_id = ?, phone = ?, cost = ?, expires_at = ? WHERE id = ? AND status = 'buying'",
@@ -74,13 +86,19 @@ export class Orders {
       if (error.definite) {
         this.#refund(order.id);
         if (!['OUT_OF_STOCK', 'PRICE_NOT_FOUND'].includes(error.type)) {
-          this.alertAdmins(`⚠️ SMSPool refused order ${order.id}: ${error.type ?? ''} ${error.message}`, `smspool:${error.type}`);
+          this.alertAdmins(`⚠️ ${provider} refused order ${order.id}: ${error.type ?? ''} ${error.message}`, `${order.provider}:${error.type}`);
+          return 'unavailable';
         }
-        return error.type === 'BALANCE_ERROR' ? 'unavailable' : 'stock';
+        return 'stock';
+      }
+      if (!pool.idempotent) {
+        this.#refund(order.id);
+        this.alertAdmins(`⚠️ Order ${order.id} refunded: ${provider} gave no clear answer (${error.message}). If a number was bought, ${provider} refunds it when no code arrives.`, `${order.provider}:unknown`);
+        return 'unavailable';
       }
       if (Date.now() - order.created_at > GIVE_UP_AFTER) {
         this.#refund(order.id);
-        this.alertAdmins(`⚠️ Order ${order.id} refunded after repeated SMSPool failures (${error.message}). Check your SMSPool history for an orphaned number.`);
+        this.alertAdmins(`⚠️ Order ${order.id} refunded after repeated ${provider} failures (${error.message}). Check your ${provider} history for an orphaned number.`);
         return 'unavailable';
       }
       console.error(`Purchase ${order.id} has an unknown outcome, will retry:`, error.message);
@@ -110,15 +128,17 @@ export class Orders {
   /** @returns {'refunded'|'completed'|'early'|'closed'} */
   async cancel(order) {
     if (order.status !== 'active') return 'closed';
-    const result = await this.pool.cancel(order.provider_id);
+    const pool = this.pools[order.provider];
+    if (!pool) return 'early';
+    const result = await pool.cancel(order.provider_id);
     if (result === 'refused') return 'early';
     if (result === 'refunded') return this.#refund(order.id) ? 'refunded' : 'closed';
     return (await this.#settle(order)) ?? 'early';
   }
 
-  /** Ask SMSPool about a single order and apply a final state if there is one. */
+  /** Ask the provider about a single order and apply a final state if there is one. */
   async #settle(order) {
-    const remote = await this.pool.check(order.provider_id);
+    const remote = await this.pools[order.provider].check(order.provider_id);
     if (remote.state === 'completed') { await this.#complete(order, remote); return 'completed'; }
     if (remote.state === 'refunded') return this.#refund(order.id) ? 'refunded' : 'closed';
     return null;
@@ -128,16 +148,29 @@ export class Orders {
   async tick() {
     for (const order of this.db.all("SELECT * FROM orders WHERE status = 'buying' AND created_at < ?", Date.now() - 10_000)) {
       if (this.#inFlight.has(order.id)) continue;
-      const reason = await this.#purchase(order);
+      const reason = await this.#purchase(order, { retry: true });
       const now = this.get(order.id, order.user_id);
       if (now.status === 'active') await this.notify('active', now);
       else if (now.status === 'refunded') await this.notify('refunded', now, reason);
     }
 
-    const active = this.db.all("SELECT * FROM orders WHERE status = 'active'");
-    if (!active.length) return;
-    const remote = await this.pool.active();
-    for (const order of active) {
+    const byProvider = Map.groupBy(this.db.all("SELECT * FROM orders WHERE status = 'active'"), (o) => o.provider);
+    // One provider being down must not hold up the other's codes.
+    const results = await Promise.allSettled([...byProvider].map(([id, orders]) => this.#poll(this.pools[id], orders)));
+    for (const r of results) if (r.status === 'rejected') console.error('Polling:', r.reason.message);
+  }
+
+  async #poll(pool, orders) {
+    if (!pool) {
+      for (const order of orders.filter((o) => Date.now() > o.expires_at)) {
+        if (!this.#refund(order.id)) continue;
+        this.alertAdmins(`⚠️ Order ${order.id} refunded: its provider (${order.provider}) is no longer configured.`);
+        await this.notify('refunded', this.get(order.id, order.user_id));
+      }
+      return;
+    }
+    const remote = await pool.active();
+    for (const order of orders) {
       try {
         const seen = remote.get(order.provider_id);
         if (seen?.code) await this.#complete(order, seen);
@@ -155,14 +188,14 @@ export class Orders {
     let result = await this.#settle(order);
     const overdue = Date.now() - order.expires_at;
     if (!result && overdue > 30_000) {
-      const cancelled = await this.pool.cancel(order.provider_id);
+      const cancelled = await this.pools[order.provider].cancel(order.provider_id);
       if (cancelled === 'refunded') result = this.#refund(order.id) ? 'refunded' : 'closed';
       else if (cancelled === 'archived') result = await this.#settle(order);
     }
     if (!result && overdue > GIVE_UP_AFTER) {
       // No code reached the customer, so they get their money back; the operator reconciles.
       result = this.#refund(order.id) ? 'refunded' : 'closed';
-      this.alertAdmins(`⚠️ Order ${order.id} (SMSPool ${order.provider_id}, ${usd(order.cost ?? 0)}) expired with no clear result. Customer refunded; please check SMSPool.`);
+      this.alertAdmins(`⚠️ Order ${order.id} (${this.pools[order.provider].name} ${order.provider_id}, ${usd(order.cost ?? 0)}) expired with no clear result. Customer refunded; please check the provider.`);
     }
     if (result === 'refunded') await this.notify('refunded', this.get(order.id, order.user_id));
   }

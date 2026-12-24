@@ -37,6 +37,8 @@ Minh hoạ cách xử lý tiền thật và API không ổn định mà không l
 ## ✨ Tính năng
 
 - 🌍 Toàn bộ danh mục SMSPool: hơn 1.400 dịch vụ, tìm kiếm được, quốc gia xếp theo giá
+- 🔀 Nguồn số thứ hai (tuỳ chọn): thêm `HEROSMS_API_KEY` để khách so giá hai máy chủ
+- 📷 Mã QR địa chỉ ví khi nạp tiền, bot tự tạo; phí chuyển do người nạp chịu
 - 📈 Giá, tồn kho và tỉ lệ thành công theo thời gian thực; chọn *rẻ nhất* hoặc *tỉ lệ cao nhất*
 - ⚡️ Mã tự hiện trong chat, chạm một lần để sao chép
 - ↩️ Tự động hoàn tiền khi không có mã, huỷ đơn hoặc hết hàng
@@ -95,7 +97,7 @@ Mỗi token chỉ chạy **một** nơi: Cloudflare hoặc server riêng.
 
 ## 🧠 Cách hoạt động
 
-**Mua số.** Trừ tiền trước, rồi gọi SMSPool với một `Idempotency-Key`. Nếu mạng lỗi giữa chừng, kết quả được coi là *chưa rõ* và bot gửi lại với đúng khoá đó, nên không bao giờ mua hai lần. Chỉ hoàn tiền khi chắc chắn thất bại, hoặc sau 10 phút không có phản hồi rõ ràng (kèm cảnh báo cho admin).
+**Mua số.** Trừ tiền trước, rồi gọi SMSPool với một `Idempotency-Key`. Nếu mạng lỗi giữa chừng, kết quả được coi là *chưa rõ* và bot gửi lại với đúng khoá đó, nên không bao giờ mua hai lần. Chỉ hoàn tiền khi chắc chắn thất bại, hoặc sau 10 phút không có phản hồi rõ ràng (kèm cảnh báo cho admin). HeroSMS không có khoá này nên bot không bao giờ hỏi lại lần hai: khách được hoàn tiền ngay, còn số lỡ mua sẽ được HeroSMS tự hoàn sau 20 phút.
 
 **Nạp tiền.** Mỗi yêu cầu có một số tiền duy nhất, ví dụ `9.997359` thay vì `10`. Khi đúng số đó về ví, bot biết là của ai. Bot kiểm tra địa chỉ contract USDT nên token giả không qua được. Chuyển trễ vẫn được tự động cộng trong 24 giờ; chuyển sai số tiền thì admin nhận cảnh báo.
 
@@ -105,7 +107,7 @@ Sơ đồ chi tiết nằm trong [README tiếng Anh](README.md#-how-it-works), 
 
 | Lệnh | Tác dụng |
 |---|---|
-| `/stats` | Người dùng, số dư đang nợ khách, doanh thu, số dư SMSPool |
+| `/stats` | Người dùng, số dư đang nợ khách, doanh thu, số dư nhà cung cấp |
 | `/user ID` | Số dư và biến động gần đây |
 | `/credit ID SỐ_TIỀN` | Cộng tiền (số âm để trừ) |
 | `/assign TXID USER_ID` | Gán khoản nạp chưa khớp cho người dùng, chỉ một lần |

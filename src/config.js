@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { parseUsd } from './money.js';
 
-// SMSPool's terms (6.7) rule out telecom, identity, financial and government services.
-const BLOCKED = String.raw`bank|paypal|venmo|cash ?app|zelle|\bwise\b|revolut|skrill|neteller|payoneer|stripe|coinbase|binance|kraken|bybit|okx|crypto|wallet|credit|loan|google voice|textnow|identity|id\.me|\bgov|\btax\b`;
+// SMSPool's terms (6.7) rule out telecom, identity, financial and government services; HeroSMS bans banking.
+const BLOCKED = String.raw`bank|paypal|venmo|cash ?app|zelle|\bwise\b|revolut|skrill|neteller|payoneer|stripe|coinbase|binance|kraken|bybit|okx|crypto|wallet|credit|loan|\bdana\b|\bovo\b|\bdoku\b|google ?voice|textnow|textfree|dingtone|rebtel|ring4|twilio|identity|id\.me|\bgov|\btax\b`;
 
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
@@ -41,6 +41,8 @@ export function loadConfig(env = process.env) {
     telegramUrl: text('TELEGRAM_API_URL', 'https://api.telegram.org'),
     smspoolKey: required('SMSPOOL_API_KEY'),
     smspoolUrl: text('SMSPOOL_API_URL', 'https://api.smspool.net'),
+    herosmsKey: text('HEROSMS_API_KEY'),
+    herosmsUrl: text('HEROSMS_API_URL', 'https://hero-sms.com/stubs/handler_api.php'),
     adminIds: list('ADMIN_IDS', '').map(Number),
     support: text('SUPPORT_USERNAME').replace(/^@/, ''),
     wallets: { bep20: text('USDT_BEP20_ADDRESS'), trc20: text('USDT_TRC20_ADDRESS') },

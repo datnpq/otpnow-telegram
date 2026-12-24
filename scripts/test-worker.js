@@ -7,6 +7,7 @@ const mock = await startMock();
 const { state } = mock;
 const vars = {
   TELEGRAM_BOT_TOKEN: 'test', SMSPOOL_API_KEY: 'test', TELEGRAM_API_URL: mock.url, SMSPOOL_API_URL: mock.url,
+  HEROSMS_API_KEY: 'hero-key', HEROSMS_API_URL: `${mock.url}/hero`,
   BSC_RPC_URLS: `${mock.url}/bsc`, USDT_BEP20_ADDRESS: WALLET.bep20, ADMIN_IDS: '1',
 };
 const worker = await startWorker({
@@ -53,8 +54,8 @@ try {
   // Purchase: a webhook delivered twice buys once, and the alarm delivers the code.
   await tap('Buy a number'); await seen(/Choose a service/);
   await tap('Telegram'); await seen(/Choose a country/);
-  await tap('Indonesia'); await seen(/Success rate/);
-  const order = tapUpdate('Cheapest');
+  await tap('Indonesia'); await seen(/In stock/);
+  const order = tapUpdate('Server 1 · $0.28');
   await Promise.all([post(order), post(order)]);
   await seen(/Waiting for the code/);
   assert.equal(state.purchases.size, 1);
@@ -64,8 +65,8 @@ try {
   // Cancel: refunded.
   await say('/buy'); await seen(/Choose a service/);
   await tap('Telegram'); await seen(/Choose a country/);
-  await tap('Indonesia'); await seen(/Success rate/);
-  await tap('Cheapest'); await seen(/Waiting for the code/);
+  await tap('Indonesia'); await seen(/In stock/);
+  await tap('Server 2'); await seen(/Waiting for the code/);
   await tap('Cancel'); await seen(/back in your balance/);
   await say('/start'); await seen(/Balance: <b>\$24\.7/);
   console.log('Cloudflare build: all end-to-end checks passed');

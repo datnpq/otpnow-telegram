@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS ledger (
 CREATE TABLE IF NOT EXISTS quotes (
   id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, service_id INTEGER NOT NULL, service TEXT NOT NULL,
   country_id INTEGER NOT NULL, country TEXT NOT NULL, tier TEXT NOT NULL,
-  cost INTEGER NOT NULL, price INTEGER NOT NULL, created_at INTEGER NOT NULL
+  cost INTEGER NOT NULL, price INTEGER NOT NULL, created_at INTEGER NOT NULL,
+  provider TEXT NOT NULL DEFAULT 'smspool', service_ref TEXT, country_ref TEXT
 ) STRICT;
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
@@ -21,7 +22,8 @@ CREATE TABLE IF NOT EXISTS orders (
   tier TEXT NOT NULL, max_cost INTEGER NOT NULL, cost INTEGER, price INTEGER NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('buying','active','completed','refunded')),
   provider_id TEXT, phone TEXT, code TEXT, sms TEXT, message_id INTEGER,
-  expires_at INTEGER, created_at INTEGER NOT NULL
+  expires_at INTEGER, created_at INTEGER NOT NULL,
+  provider TEXT NOT NULL DEFAULT 'smspool', service_ref TEXT, country_ref TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS orders_user ON orders(user_id, created_at);
@@ -48,6 +50,18 @@ export class Database {
   constructor(driver) {
     this.#driver = driver;
     driver.exec(SCHEMA);
+    this.#upgrade();
+  }
+
+  /** 1.2.0: orders remember which provider they were bought from, and that provider's own ids. */
+  #upgrade() {
+    for (const table of ['quotes', 'orders']) {
+      const { sql } = this.get('SELECT sql FROM sqlite_schema WHERE name = ?', table);
+      if (sql.includes('service_ref')) continue;
+      this.tx(() => {
+        for (const column of ["provider TEXT NOT NULL DEFAULT 'smspool'", 'service_ref TEXT', 'country_ref TEXT']) this.#driver.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`);
+      });
+    }
   }
 
   all(sql, ...args) { return this.#driver.all(sql, args); }

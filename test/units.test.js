@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { isTronAddress, loadConfig } from '../src/config.js';
 import { messages } from '../src/i18n.js';
 import { fmt, fromUnits, parseUsd, sellPrice, usd } from '../src/money.js';
+import { qrMatrix, qrPng } from '../src/qr.js';
 import { errorType } from '../src/smspool.js';
 
 test('money is parsed and printed exactly', () => {
@@ -32,8 +34,8 @@ test('configuration rejects dangerous mistakes', () => {
   assert.throws(() => loadConfig({ ...base, USDT_BEP20_ADDRESS: '0x123' }), /BEP20/);
   assert.throws(() => loadConfig({ ...base, PRICE_MARKUP_PERCENT: '-5' }), /MARKUP/);
   const { blockedServices } = loadConfig(base);
-  for (const name of ['PayPal', 'Bank of X', 'Google Voice', 'ID.me']) assert.match(name, blockedServices);
-  for (const name of ['Telegram', 'Yandex Taxi', 'Google/Gmail', 'Discord']) assert.doesNotMatch(name, blockedServices);
+  for (const name of ['PayPal', 'Bank of X', 'Google Voice', 'GoogleVoice', 'ID.me', 'OVO', 'Dana', 'Twilio / Sendgrid']) assert.match(name, blockedServices);
+  for (const name of ['Telegram', 'Yandex Taxi', 'Google/Gmail', 'Discord', 'Danamon Shop', 'Novosti']) assert.doesNotMatch(name, blockedServices);
 });
 
 test('a provider balance error hidden inside a pool is found', () => {
@@ -44,4 +46,12 @@ test('a provider balance error hidden inside a pool is found', () => {
 test('both languages have the same messages', () => {
   const shape = (o) => Object.entries(o).map(([k, v]) => `${k}:${typeof v === 'object' ? shape(v) : typeof v}`).sort().join();
   assert.equal(shape(messages.en), shape(messages.vi));
+});
+
+test('QR codes are identical to a reference encoder', () => {
+  // SHA-256 of the 29x29 matrix (rows of 0/1) made by the `qrcode` package: version 3, level M, mask 0.
+  const hash = (text) => createHash('sha256').update(qrMatrix(text).map((r) => r.map(Number).join('')).join('')).digest('hex');
+  assert.equal(hash(`0x${'ab'.repeat(20)}`), '13801cd32c0a91ec3f404a4201fa3acf160db5b8b746b179d96d3cb05989bb50');
+  assert.equal(hash('TJRabPrwbZy45sbavfcjinPJC18kjpRTv8'), '6fccc924582e875e44b61e8d12a6e48ac0dbfd04f42af7a7ef720094c463ca7d');
+  assert.throws(() => qrPng('x'.repeat(43)));
 });

@@ -14,7 +14,8 @@ export class Telegram {
 
   async call(method, params = {}, { timeoutMs = 20_000, retries = 2 } = {}) {
     const { status, body } = await fetchJson(`${this.#base}/${method}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), timeoutMs,
+      method: 'POST', timeoutMs,
+      ...(params instanceof FormData ? { body: params } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(params) }),
     });
     if (body?.ok) return body.result;
     const wait = body?.parameters?.retry_after;
@@ -32,6 +33,22 @@ export class Telegram {
     });
   }
 
+  /** `photo` is a file_id from an earlier message, or a PNG to upload. */
+  photo(chatId, photo, caption, keyboard) {
+    const form = new FormData();
+    form.set('chat_id', String(chatId));
+    form.set('caption', caption);
+    form.set('parse_mode', 'HTML');
+    form.set('reply_markup', JSON.stringify({ inline_keyboard: keyboard }));
+    if (typeof photo === 'string') form.set('photo', photo);
+    else form.set('photo', new Blob([photo], { type: 'image/png' }), 'qr.png');
+    return this.call('sendPhoto', form);
+  }
+
+  delete(chatId, messageId) {
+    return this.call('deleteMessage', { chat_id: chatId, message_id: messageId }).catch(() => {});
+  }
+
   /** Edit a message in place; fall back to a new one when it can no longer be edited. */
   async edit(chatId, messageId, text, keyboard) {
     try {
@@ -42,6 +59,7 @@ export class Telegram {
     } catch (error) {
       if (!(error instanceof TelegramError) || error.code !== 400) throw error;
       if (/not modified/.test(error.description)) return { message_id: messageId };
+      if (/no text in the message/.test(error.description)) await this.delete(chatId, messageId); // a photo: replace it
       return this.send(chatId, text, keyboard);
     }
   }

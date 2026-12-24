@@ -140,3 +140,23 @@ test('a broken BSC node is replaced by the next one', async () => {
   await h.app.deposits.tick();
   assert.equal(user.balance(), d.amount);
 });
+
+test('the payment card is a QR code picture, uploaded once and removed when it is over', async () => {
+  await request('BEP20');
+  const first = user.last();
+  assert.equal(first.photo.type, 'image/png');
+  assert.match(first.text, /fees are paid by you/);
+  assert.ok(first.text.length < 1024, 'Telegram caption limit');
+  await user.tap('Cancel');
+  assert.match(user.last().text, /cancelled/);
+  assert.equal(h.state.chat.has(first.id), false);
+  await request('BEP20');
+  assert.equal(user.last().photo, 'qr-file');
+});
+
+test('without the picture the payment details still arrive as text', async () => {
+  h.state.photoFails = true;
+  await request('TRC20');
+  assert.ok(user.last().text.includes(WALLET.trc20));
+  assert.equal(user.last().photo, undefined);
+});

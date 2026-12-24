@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
 import { fmt, parseUsd, sellPrice, usd } from './money.js';
+import { qrPng } from './qr.js';
 import { button, copyButton, esc } from './telegram.js';
 
 export const NETWORKS = { bep20: 'BNB Smart Chain (BEP20)', trc20: 'TRON (TRC20)' };
@@ -17,7 +18,7 @@ export class Bot {
   #queues = new Map(); // user id -> promise: one user's updates run in order
   #rate = new Map();
 
-  constructor({ tg, db, pool, config }) { Object.assign(this, { tg, db, pool, config }); }
+  constructor({ tg, db, pools, catalog, config }) { Object.assign(this, { tg, db, pools, catalog, config }); }
   /** Orders and Deposits need the bot's notifiers, so they are attached afterwards. */
   attach({ orders, deposits }) { Object.assign(this, { orders, deposits }); }
 
@@ -142,7 +143,7 @@ export class Bot {
 
   #allowed(service) { return service && !this.config.blockedServices?.test(service.name); }
   async #service(id) {
-    const service = (await this.pool.services()).find((s) => s.id === id);
+    const service = (await this.catalog.services()).find((s) => s.id === id);
     return this.#allowed(service) ? service : null;
   }
   #serviceButtons(services) { return rows(services.map((s) => button(short(s.name.split(' / ')[0]), `s:${s.id}:0`)), 2); }
@@ -150,7 +151,7 @@ export class Bot {
   async #services(ctx) {
     const m = t(ctx.user);
     this.#expect(ctx, null);
-    const all = await this.pool.services();
+    const all = await this.catalog.services();
     const popular = POPULAR.map((id) => all.find((s) => s.id === id)).filter((s) => this.#allowed(s));
     return this.#show(ctx, m.pickService, [...this.#serviceButtons(popular), [button(m.menu, 'home')]]);
   }
@@ -159,7 +160,7 @@ export class Bot {
     const m = t(ctx.user);
     const q = norm(text).slice(0, 40);
     const rank = (s) => (norm(s.name) === q ? 0 : norm(s.name).startsWith(q) ? 1 : 2);
-    const found = (await this.pool.services()).filter((s) => this.#allowed(s) && norm(s.name).includes(q)).sort((a, b) => rank(a) - rank(b)).slice(0, 16);
+    const found = (await this.catalog.services()).filter((s) => this.#allowed(s) && norm(s.name).includes(q)).sort((a, b) => rank(a) - rank(b)).slice(0, 16);
     const nav = [button(m.back, 'buy'), button(m.menu, 'home')];
     if (!found.length) return this.#show(ctx, m.noResults(esc(q)), [nav]);
     return this.#show(ctx, m.results(esc(q)), [...this.#serviceButtons(found), nav]);
@@ -172,7 +173,7 @@ export class Bot {
     const service = await this.#service(serviceId);
     const nav = [button(m.back, 'buy'), button(m.menu, 'home')];
     if (!service) return this.#show(ctx, m.noCountries, [nav]);
-    const all = await this.pool.countries(serviceId);
+    const all = await this.catalog.countries(service);
     if (!all.length) return this.#show(ctx, m.noCountries, [nav]);
     this.#expect(ctx, { kind: 'country', serviceId });
     const q = norm(filter);
@@ -188,19 +189,27 @@ export class Bot {
 
   async #confirm(ctx, serviceId, countryId) {
     const m = t(ctx.user);
-    const [service, countries, offer] = await Promise.all([this.#service(serviceId), this.pool.countries(serviceId), this.pool.price(serviceId, countryId)]);
-    const country = countries.find((c) => c.id === countryId);
+    const service = await this.#service(serviceId);
+    const country = service && (await this.catalog.countries(service)).find((c) => c.id === countryId);
+    const offers = country ? await this.catalog.offers(country) : [];
     const nav = [button(m.back, `s:${serviceId}:0`), button(m.menu, 'home')];
-    if (!service || !country || !offer || offer.stock === 0) return this.#show(ctx, m.noCountries, [nav]);
-    const cheap = this.orders.quote(ctx.user.id, service, country, 'cheap', offer.low);
-    const buttons = [];
-    if (offer.high > offer.low) {
-      const best = this.orders.quote(ctx.user.id, service, country, 'best', offer.high);
-      buttons.push([button(m.cheap(usd(cheap.price)), `q:${cheap.id}`)], [button(m.best(usd(best.price)), `q:${best.id}`)]);
-    } else buttons.push([button(m.only(usd(cheap.price)), `q:${cheap.id}`)]);
+    if (!offers.length) return this.#show(ctx, m.noCountries, [nav]);
+    const single = offers.length === 1 ? offers[0] : null;
+    const options = offers.flatMap((offer) => [
+      { offer, tier: 'cheap', cost: offer.low },
+      ...(offer.high > offer.low ? [{ offer, tier: 'best', cost: offer.high }] : []),
+    ]).sort((x, y) => x.cost - y.cost);
+    const buttons = options.map(({ offer, tier, cost }) => {
+      const quote = this.orders.quote(ctx.user.id, service, country, offer, tier, cost);
+      const price = usd(quote.price);
+      const label = !single ? m.server(offer.server, price, tier === 'best')
+        : tier === 'best' ? m.best(price) : options.length > 1 ? m.cheap(price) : m.only(price);
+      return [button(label, `q:${quote.id}`)];
+    });
+    const stock = offers.reduce((sum, o) => (sum === null || o.stock === null ? null : sum + o.stock), 0);
     return this.#show(ctx, m.confirm({
-      service: esc(service.name), country: `${flag(country.iso)} ${esc(country.name)}`, success: offer.successRate,
-      stock: offer.stock?.toLocaleString('en-US') ?? null, balance: usd(ctx.user.balance),
+      service: esc(service.name), country: `${flag(country.iso)} ${esc(country.name)}`, success: single?.successRate ?? null,
+      stock: stock?.toLocaleString('en-US') ?? null, balance: usd(ctx.user.balance),
     }), [...buttons, nav]);
   }
 
@@ -302,12 +311,36 @@ export class Bot {
     const { deposit, error } = this.deposits.create(ctx.user.id, network, amount);
     if (error) return this.#show(ctx, m.tooManyDeposits, [[button(m.menu, 'home')]]);
     const address = this.config.wallets[network];
-    await this.#show(ctx, m.deposit({ network: NETWORKS[network], amount: fmt(deposit.amount), address, minutes: minutesLeft(deposit.expires_at) }), [
+    const text = m.deposit({ network: NETWORKS[network], amount: fmt(deposit.amount), address, minutes: minutesLeft(deposit.expires_at) });
+    const keyboard = [
       [copyButton(m.copyAmount, fmt(deposit.amount)), copyButton(m.copyAddress, address)],
       [button(m.paid, `check:${deposit.id}`)], [button(m.cancelDeposit, `dx:${deposit.id}`)],
-    ]);
+    ];
+    try {
+      const sent = await this.#sendQr(ctx.user.id, address, text, keyboard);
+      if (ctx.messageId) await this.tg.delete(ctx.user.id, ctx.messageId);
+      ctx.messageId = sent.message_id;
+    } catch (error) {
+      console.error('QR code:', error.message);
+      await this.#show(ctx, text, keyboard); // the address as text is enough to pay
+    }
     this.db.run('UPDATE deposits SET message_id = ? WHERE id = ?', ctx.messageId, deposit.id);
     return undefined;
+  }
+
+  /**
+   * The code holds the bare address, which every wallet and exchange can scan. Payment links with
+   * an amount (EIP-681) are ignored or misread by many of them.
+   */
+  async #sendQr(userId, address, text, keyboard) {
+    const key = `qr:${address}`;
+    const known = this.db.getMeta(key); // Telegram keeps the picture, so it is uploaded only once
+    if (known) {
+      try { return await this.tg.photo(userId, known, text, keyboard); } catch (error) { if (error.code !== 400) throw error; }
+    }
+    const sent = await this.tg.photo(userId, qrPng(address), text, keyboard);
+    if (sent.photo?.length) this.db.setMeta(key, sent.photo.at(-1).file_id);
+    return sent;
   }
 
   async #checkDeposit(ctx, id) {
@@ -348,7 +381,7 @@ export class Bot {
         if (deposit.message_id) await this.tg.edit(user.id, deposit.message_id, m.depositExpired(fmt(deposit.amount)), [[button(m.topup, 'topup')], [button(m.menu, 'home')]]);
         return;
       }
-      if (deposit.message_id) await this.tg.call('deleteMessage', { chat_id: user.id, message_id: deposit.message_id }).catch(() => {});
+      if (deposit.message_id) await this.tg.delete(user.id, deposit.message_id);
       await this.tg.send(user.id, m.depositPaid(usd(deposit.amount), usd(user.balance)), done);
     } catch (error) { console.error('Notify:', error.message); }
   }
@@ -376,8 +409,8 @@ export class Bot {
         const sold = this.db.get("SELECT COUNT(*) AS n, COALESCE(SUM(price), 0) AS revenue, COALESCE(SUM(cost), 0) AS cost FROM orders WHERE status = 'completed'");
         const open = this.db.get("SELECT COUNT(*) AS n FROM orders WHERE status IN ('buying','active')");
         const paid = this.db.get("SELECT COALESCE(SUM(delta), 0) AS total FROM ledger WHERE kind = 'deposit'");
-        const balance = await this.pool.balance().then(usd, () => 'unreachable');
-        return reply(`📊 <b>Stats</b>\n\n👥 Users: <b>${users.n}</b>\n💰 Owed to users: <b>${usd(users.owed)}</b>\n💳 Deposits: <b>${usd(paid.total)}</b>\n✅ Completed: <b>${sold.n}</b> · ⏳ Open: <b>${open.n}</b>\n📈 Revenue ${usd(sold.revenue)} − cost ${usd(sold.cost)} = <b>${usd(sold.revenue - sold.cost)}</b>\n\n🏦 SMSPool balance: <b>${balance}</b>`);
+        const balances = await Promise.all(Object.values(this.pools).map(async (p) => `🏦 ${p.name} balance: <b>${await p.balance().then(usd, () => 'unreachable')}</b>`));
+        return reply(`📊 <b>Stats</b>\n\n👥 Users: <b>${users.n}</b>\n💰 Owed to users: <b>${usd(users.owed)}</b>\n💳 Deposits: <b>${usd(paid.total)}</b>\n✅ Completed: <b>${sold.n}</b> · ⏳ Open: <b>${open.n}</b>\n📈 Revenue ${usd(sold.revenue)} − cost ${usd(sold.cost)} = <b>${usd(sold.revenue - sold.cost)}</b>\n\n${balances.join('\n')}`);
       }
       case 'user': {
         const u = this.#load(target || 0);
