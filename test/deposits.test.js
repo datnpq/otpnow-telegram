@@ -160,3 +160,47 @@ test('without the picture the payment details still arrive as text', async () =>
   assert.ok(user.last().text.includes(WALLET.trc20));
   assert.equal(user.last().photo, undefined);
 });
+
+test('a rounded payment is credited by an admin with one tap, once', async () => {
+  const other = h.person(8, 'en', 'Zoe');
+  await other.say('/start'); await other.tap('I agree');
+  await other.press('d:bep20:50');
+  const d = await request('BEP20', '$5');
+  assert.match(user.last().text, /Do not round it to 5\.00/);
+  const card = user.last().id;
+  h.state.head = 1010;
+  h.state.logs = [bscLog(5_000_000, { tx: `0x${'e'.repeat(64)}` })];
+  await h.app.deposits.tick(); await settle();
+  assert.equal(user.balance(), 0);
+  const admin = h.person(1);
+  const alert = admin.last();
+  assert.match(alert.text, /Unmatched payment: \$5\.00/);
+  const buttons = alert.keyboard.flat().filter((b) => b.callback_data);
+  assert.deepEqual(buttons.map((b) => b.text), [`✅ Alex · ${(d.amount / 1e6).toFixed(6)} · 7`.replace(/0+ ·/, (z) => z)]);
+  assert.ok(buttons[0].callback_data.length <= 64);
+
+  await user.press(buttons[0].callback_data); // not an admin
+  assert.equal(user.balance(), 0);
+  await admin.press(buttons[0].callback_data, alert.id);
+  assert.equal(user.balance(), 5_000_000);
+  assert.match(admin.last().text, /Credited <b>\$5\.00/);
+  assert.equal(h.app.db.get('SELECT status FROM deposits WHERE id = ?', d.id).status, 'paid');
+  assert.equal(h.state.chat.has(card), false, 'the QR code is gone');
+  assert.match(user.last().text, /received/);
+  await admin.press(buttons[0].callback_data, alert.id);
+  assert.equal(user.balance(), 5_000_000);
+  assert.match(h.state.toast, /Already credited/);
+  await admin.say('/unmatched');
+  assert.match(admin.last().text, /No unmatched/);
+});
+
+test('/unmatched shows open payments again', async () => {
+  await request('BEP20', '$5');
+  h.state.head = 1010;
+  h.state.logs = [bscLog(30_000_000)];
+  await h.app.deposits.tick(); await settle();
+  const admin = h.person(1);
+  await admin.say('/unmatched');
+  assert.match(admin.last().text, /Nobody has an open request/);
+  assert.equal(h.state.sent.filter((m) => m.chatId === 1).length, 2);
+});

@@ -119,6 +119,7 @@ export class Bot {
       this.db.run('UPDATE users SET terms_at = ? WHERE id = ? AND terms_at IS NULL', Date.now(), ctx.user.id);
       return this.#home(ctx);
     }
+    if (action === 'give' && this.config.adminIds.includes(ctx.user.id)) return this.#give(ctx, Number(a), Number(b));
     if (!ctx.user.terms_at) return this.#terms(ctx);
     if (this.#closedFor(ctx.user) && ['buy', 's', 'c', 'q', 'topup', 'n', 'd'].includes(action)) return this.#closed(ctx);
     switch (action) {
@@ -350,7 +351,7 @@ export class Bot {
     const { deposit, error } = this.deposits.create(ctx.user.id, network, amount);
     if (error) return this.#show(ctx, m.tooManyDeposits, [[button(m.menu, 'home')]]);
     const address = this.config.wallets[network];
-    const text = m.deposit({ network: NETWORKS[network], amount: fmt(deposit.amount), address, left: this.#left(ctx.user, deposit.expires_at) });
+    const text = m.deposit({ network: NETWORKS[network], amount: fmt(deposit.amount), round: fmt(Math.ceil(deposit.amount / 10_000) * 10_000), address, left: this.#left(ctx.user, deposit.expires_at) });
     const keyboard = [
       [copyButton(m.copyAmount, fmt(deposit.amount)), copyButton(m.copyAddress, address)],
       [button(m.paid, `check:${deposit.id}`, 'success')], [button(m.cancelDeposit, `dx:${deposit.id}`, 'danger')],
@@ -437,12 +438,47 @@ export class Bot {
 
   // ---------- admin ----------
 
+  #unmatchedCard(transfer) {
+    const { id, network, amount, sender, txid } = transfer;
+    const found = this.deposits.candidates(transfer);
+    const scan = network === 'bep20' ? 'https://bscscan.com/tx/' : 'https://tronscan.org/#/transaction/';
+    return {
+      text: `💸 <b>Unmatched payment: ${usd(amount)}</b>\n${NETWORKS[network]}\n\nFrom <code>${esc(sender)}</code>\nTx <code>${esc(txid)}</code>\n\n${found.length
+        ? 'These people have an open request close to this amount. <b>Check who really paid</b>, then tap to credit:'
+        : 'Nobody has an open request close to this amount.'}\n\n<blockquote>Someone else? /assign ${esc(txid)} USER_ID</blockquote>`,
+      keyboard: [
+        ...found.map((d) => [button(`✅ ${short(d.username ? `@${d.username}` : d.name || '?', 20)} · ${fmt(d.amount)} · ${d.user_id}`, `give:${id}:${d.user_id}`, 'success')]),
+        [{ text: '🔎 View transaction', url: scan + txid }],
+      ],
+    };
+  }
+
+  notifyUnmatched(transfer) {
+    console.warn(`Unmatched ${transfer.network} transfer ${transfer.txid}: ${usd(transfer.amount)}`);
+    const { text, keyboard } = this.#unmatchedCard(transfer);
+    for (const id of this.config.adminIds) this.tg.send(id, text, keyboard).catch((e) => console.error('Alert:', e.message));
+  }
+
+  async #give(ctx, transferId, userId) {
+    const result = await this.#assign(transferId, userId);
+    if (!result) { ctx.toast = 'Already credited.'; ctx.alert = true; return undefined; }
+    return this.#show(ctx, `✅ Credited <b>${usd(result.amount)}</b> to <code>${userId}</code> ${esc(result.user.name)}.\n\nWrong person? /credit ${userId} -${fmt(result.amount)}`);
+  }
+
+  async #assign(ref, userId) {
+    const result = this.deposits.assign(ref, userId);
+    if (!result) return null;
+    const user = this.#load(userId);
+    await this.notifyDeposit('paid', { user_id: userId, amount: result.amount, message_id: result.deposit?.message_id });
+    return { ...result, user };
+  }
+
   async #admin(ctx, name, args, message) {
     const reply = (text) => this.#show(ctx, text).then(() => true);
     const target = Number(args[0]);
     switch (name) {
       case 'admin':
-        return reply('🛠 <b>Admin</b>\n/stats\n/balances [PAGE] (who still has money here)\n/user ID\n/credit ID AMOUNT (negative to debit)\n/assign TXID USER_ID\n/ban ID · /unban ID\n/pause · /resume');
+        return reply('🛠 <b>Admin</b>\n/stats\n/balances [PAGE] (who still has money here)\n/user ID\n/credit ID AMOUNT (negative to debit)\n/unmatched (payments without an owner)\n/assign TXID USER_ID\n/ban ID · /unban ID\n/pause · /resume');
       case 'stats': {
         const users = this.db.get('SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS owed FROM users');
         const sold = this.db.get("SELECT COUNT(*) AS n, COALESCE(SUM(price), 0) AS revenue, COALESCE(SUM(cost), 0) AS cost FROM orders WHERE status = 'completed'");
@@ -477,11 +513,17 @@ export class Bot {
         return reply(`Done. New balance: ${usd(balance)}`);
       }
       case 'assign': {
-        const amount = this.deposits.assign(args[0] ?? '', Number(args[1]) || 0);
-        if (amount === null) return reply('No unassigned transfer with that txid, or unknown user.');
-        const user = this.#load(Number(args[1]));
-        await this.tg.send(user.id, t(user).depositPaid(usd(amount), usd(user.balance))).catch(() => {});
-        return reply(`Credited ${usd(amount)}.`);
+        const result = await this.#assign(String(args[0] ?? ''), Number(args[1]) || 0);
+        return reply(result ? `Credited ${usd(result.amount)}.` : 'No unassigned transfer with that txid, or unknown user.');
+      }
+      case 'unmatched': {
+        const list = this.deposits.waiting();
+        if (!list.length) return reply('No unmatched payments.');
+        for (const transfer of list) {
+          const { text, keyboard } = this.#unmatchedCard(transfer);
+          await this.tg.send(ctx.user.id, text, keyboard);
+        }
+        return true;
       }
       case 'pause': case 'resume':
         this.db.setMeta('paused', name === 'pause' ? 1 : 0);

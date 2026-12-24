@@ -220,6 +220,7 @@ Everything is set in `.env`; see [`.env.example`](.env.example) for the full lis
 | `/balances [PAGE]` | Everyone who still has a balance, largest first |
 | `/user ID` | Balance and recent ledger entries |
 | `/credit ID AMOUNT` | Adjust a balance (negative to debit) |
+| `/unmatched` | Payments without an owner, with a button for each likely payer |
 | `/assign TXID USER_ID` | Give an unmatched payment to its owner, once |
 | `/ban ID` · `/unban ID` | Block or restore access |
 
@@ -261,7 +262,7 @@ It would work too. Reading the chain directly has no fees or sign-up, and it is 
 The sender. The bot credits exactly what arrives, so if an exchange deducts its fee from the amount, add the fee on top. The QR code holds the address only; the amount is entered by hand.</details>
 
 <details><summary><b>Someone sent the wrong amount. Now what?</b></summary>
-The bot alerts you with the transaction and a ready-made <code>/assign</code> command. Check that the person really sent it before you use it.</details>
+The bot alerts you with the transaction and a button for each person with an open request close to that amount. Check that the person really sent it before you use it.</details>
 
 <details><summary><b>Can I use my exchange deposit address?</b></summary>
 Better not. Exchanges can change addresses or apply their own minimums, and you do not control the keys.</details>

@@ -25,7 +25,7 @@ export function createApp(config, driver) {
     ...(config.wallets.trc20 && { trc20: new TronScanner({ address: config.wallets.trc20, url: config.tronUrl, apiKey: config.tronKey, db }) }),
   };
   const orders = new Orders({ db, pools, config, alertAdmins, notify: (...args) => bot.notifyOrder(...args) });
-  const deposits = new Deposits({ db, config, scanners, alertAdmins, notify: (...args) => bot.notifyDeposit(...args) });
+  const deposits = new Deposits({ db, config, scanners, alertAdmins, notify: (...args) => bot.notifyDeposit(...args), unmatched: (transfer) => bot.notifyUnmatched(transfer) });
   bot.attach({ orders, deposits });
 
   async function checkProviderBalance() {

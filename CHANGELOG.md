@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0
+
+- Unmatched payments come with a button for each likely payer: one tap credits them; `/unmatched` lists what is left
+- Crediting a payment by hand also closes the request it was meant for
+- The payment screen warns against rounding the amount
+
 ## 1.5.1
 
 - Admins can still top up and buy while the bot is paused, to test it
