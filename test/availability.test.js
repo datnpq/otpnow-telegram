@@ -92,3 +92,26 @@ test('blocked countries are recognised by name when only the second provider has
   }, ['HK', 'GB', 'RU', 'KR', 'CN', 'VN']);
   assert.deepEqual((await catalog.countries({ id: 907, name: 'Telegram' })).map((c) => c.name), ['Indonesia']);
 });
+
+test('/balances lists who is owed money, for admins only', async () => {
+  await setup();
+  const admin = h.person(1);
+  await user.say('/balances');
+  assert.doesNotMatch(user.last().text, /with a balance/);
+  for (let id = 100; id < 121; id++) {
+    const p = h.person(id);
+    await p.say('/start');
+    p.fund(1_000_000);
+  }
+  await h.person(200).say('/start'); // no money
+  await admin.say('/balances');
+  assert.match(admin.last().text, /<b>22<\/b> with a balance, <b>\$26\.00<\/b>/);
+  assert.match(admin.last().text, /\n\n<code>7<\/code> <b>\$5\.00<\/b>/); // largest first
+  assert.match(admin.last().text, /Page 1\/2 · \/balances 2/);
+  await admin.say('/balances 2');
+  assert.equal(admin.last().text.match(/<code>/g).length, 2);
+  assert.doesNotMatch(admin.last().text, /<code>200/);
+  h.app.db.run('UPDATE users SET balance = 0');
+  await admin.say('/balances');
+  assert.match(admin.last().text, /Nobody/);
+});

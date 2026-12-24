@@ -215,6 +215,7 @@ Everything is set in `.env`; see [`.env.example`](.env.example) for the full lis
 | `/admin` | List the commands |
 | `/pause` · `/resume` | Stop or reopen purchases and top-ups; open orders still finish |
 | `/stats` | Users, money owed, revenue, provider balances |
+| `/balances [PAGE]` | Everyone who still has a balance, largest first |
 | `/user ID` | Balance and recent ledger entries |
 | `/credit ID AMOUNT` | Adjust a balance (negative to debit) |
 | `/assign TXID USER_ID` | Give an unmatched payment to its owner, once |

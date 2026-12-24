@@ -414,7 +414,7 @@ export class Bot {
     const target = Number(args[0]);
     switch (name) {
       case 'admin':
-        return reply('🛠 <b>Admin</b>\n/stats\n/user ID\n/credit ID AMOUNT (negative to debit)\n/assign TXID USER_ID\n/ban ID · /unban ID\n/pause · /resume');
+        return reply('🛠 <b>Admin</b>\n/stats\n/balances [PAGE] (who still has money here)\n/user ID\n/credit ID AMOUNT (negative to debit)\n/assign TXID USER_ID\n/ban ID · /unban ID\n/pause · /resume');
       case 'stats': {
         const users = this.db.get('SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS owed FROM users');
         const sold = this.db.get("SELECT COUNT(*) AS n, COALESCE(SUM(price), 0) AS revenue, COALESCE(SUM(cost), 0) AS cost FROM orders WHERE status = 'completed'");
@@ -422,6 +422,16 @@ export class Bot {
         const paid = this.db.get("SELECT COALESCE(SUM(delta), 0) AS total FROM ledger WHERE kind = 'deposit'");
         const balances = await Promise.all(Object.values(this.pools).map(async (p) => `🏦 ${p.name} balance: <b>${await p.balance().then(usd, () => 'unreachable')}</b>`));
         return reply(`📊 <b>Stats</b>${this.#paused ? ' · ⏸ PAUSED' : ''}\n\n👥 Users: <b>${users.n}</b>\n💰 Owed to users: <b>${usd(users.owed)}</b>\n💳 Deposits: <b>${usd(paid.total)}</b>\n✅ Completed: <b>${sold.n}</b> · ⏳ Open: <b>${open.n}</b>\n📈 Revenue ${usd(sold.revenue)} − cost ${usd(sold.cost)} = <b>${usd(sold.revenue - sold.cost)}</b>\n\n${balances.join('\n')}`);
+      }
+      case 'balances': {
+        const { n, owed } = this.db.get('SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS owed FROM users WHERE balance > 0');
+        if (!n) return reply('Nobody has a balance.');
+        const size = 20;
+        const pages = Math.ceil(n / size);
+        const page = Math.min(Math.max(Math.trunc(target) || 1, 1), pages);
+        const rows = this.db.all('SELECT * FROM users WHERE balance > 0 ORDER BY balance DESC, id LIMIT ? OFFSET ?', size, (page - 1) * size);
+        return reply(`💰 <b>${n}</b> with a balance, <b>${usd(owed)}</b> in total\n\n${rows.map((u) => `<code>${u.id}</code> <b>${usd(u.balance)}</b> ${esc(u.name)}${u.username ? ` @${esc(u.username)}` : ''}${u.banned ? ' ⛔️' : ''}`).join('\n')}${
+          pages > 1 ? `\n\nPage ${page}/${pages}${page < pages ? ` · /balances ${page + 1}` : ''}` : ''}`);
       }
       case 'user': {
         const u = this.#load(target || 0);

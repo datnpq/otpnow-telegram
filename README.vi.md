@@ -110,6 +110,7 @@ Sơ đồ chi tiết nằm trong [README tiếng Anh](README.md#-how-it-works), 
 |---|---|
 | `/pause` · `/resume` | Tạm dừng hoặc mở lại việc mua số và nạp tiền; đơn đang mở vẫn chạy |
 | `/stats` | Người dùng, số dư đang nợ khách, doanh thu, số dư nhà cung cấp |
+| `/balances [TRANG]` | Danh sách khách còn số dư, nhiều nhất trước |
 | `/user ID` | Số dư và biến động gần đây |
 | `/credit ID SỐ_TIỀN` | Cộng tiền (số âm để trừ) |
 | `/assign TXID USER_ID` | Gán khoản nạp chưa khớp cho người dùng, chỉ một lần |

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+
+- `/balances` lists everyone who still has a balance
+
 ## 1.3.1
 
 - Fix: Hong Kong and United Kingdom numbers of HeroSMS could escape `BLOCKED_COUNTRIES`
