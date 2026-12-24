@@ -81,7 +81,7 @@ export class Bot {
     const text = message.text.trim();
     if (text.startsWith('/')) return this.#command(ctx, text, message);
     if (!ctx.user.terms_at) return this.#terms(ctx);
-    if (this.#paused) return this.#closed(ctx);
+    if (this.#closedFor(ctx.user)) return this.#closed(ctx);
     const input = JSON.parse(ctx.user.input ?? 'null');
     if (input?.kind === 'amount') return this.#deposit(ctx, input.network, parseUsd(text.replace(',', '.').replace('$', '')));
     if (input?.kind === 'country') return this.#countries(ctx, input.serviceId, 0, text);
@@ -90,6 +90,8 @@ export class Bot {
 
   /** No new purchases or payments. Open orders, refunds and payments already requested carry on. */
   get #paused() { return this.config.paused || this.db.getMeta('paused') === '1'; }
+  /** Admins can still try everything while the bot is closed to customers. */
+  #closedFor(user) { return this.#paused && !this.config.adminIds.includes(user.id); }
   #closed(ctx) {
     const m = t(ctx.user);
     this.#expect(ctx, null);
@@ -102,7 +104,7 @@ export class Bot {
     if (name === 'id') return this.#show(ctx, `<code>${ctx.user.id}</code>`);
     if (this.config.adminIds.includes(ctx.user.id) && await this.#admin(ctx, name, args, message)) return undefined;
     if (!ctx.user.terms_at || name === 'terms') return this.#terms(ctx);
-    if (this.#paused && ['buy', 'topup'].includes(name)) return this.#closed(ctx);
+    if (this.#closedFor(ctx.user) && ['buy', 'topup'].includes(name)) return this.#closed(ctx);
     return { buy: () => this.#services(ctx), topup: () => this.#networks(ctx), help: () => this.#help(ctx), orders: () => this.#orders(ctx) }[name]?.() ?? this.#home(ctx);
   }
 
@@ -118,7 +120,7 @@ export class Bot {
       return this.#home(ctx);
     }
     if (!ctx.user.terms_at) return this.#terms(ctx);
-    if (this.#paused && ['buy', 's', 'c', 'q', 'topup', 'n', 'd'].includes(action)) return this.#closed(ctx);
+    if (this.#closedFor(ctx.user) && ['buy', 's', 'c', 'q', 'topup', 'n', 'd'].includes(action)) return this.#closed(ctx);
     switch (action) {
       case 'buy': return this.#services(ctx);
       case 's': return this.#countries(ctx, Number(a), Number(b) || 0);

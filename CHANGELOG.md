@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1
+
+- Admins can still top up and buy while the bot is paused, to test it
+- Welcome picture for the empty chat (`docs/assets/bot/welcome.gif`, set it in @BotFather)
+
 ## 1.5.0
 
 - New look: cover pictures, coloured buttons, step numbers, a success-rate bar and a branded QR card

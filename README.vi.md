@@ -109,7 +109,7 @@ Sơ đồ chi tiết nằm trong [README tiếng Anh](README.md#-how-it-works), 
 
 | Lệnh | Tác dụng |
 |---|---|
-| `/pause` · `/resume` | Tạm dừng hoặc mở lại việc mua số và nạp tiền; đơn đang mở vẫn chạy |
+| `/pause` · `/resume` | Tạm dừng hoặc mở lại việc mua số và nạp tiền; đơn đang mở vẫn chạy, admin vẫn thử được |
 | `/stats` | Người dùng, số dư đang nợ khách, doanh thu, số dư nhà cung cấp |
 | `/balances [TRANG]` | Danh sách khách còn số dư, nhiều nhất trước |
 | `/user ID` | Số dư và biến động gần đây |

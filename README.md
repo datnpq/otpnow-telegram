@@ -215,7 +215,7 @@ Everything is set in `.env`; see [`.env.example`](.env.example) for the full lis
 | Command | What it does |
 |---|---|
 | `/admin` | List the commands |
-| `/pause` · `/resume` | Stop or reopen purchases and top-ups; open orders still finish |
+| `/pause` · `/resume` | Stop or reopen purchases and top-ups; open orders still finish and admins can still test |
 | `/stats` | Users, money owed, revenue, provider balances |
 | `/balances [PAGE]` | Everyone who still has a balance, largest first |
 | `/user ID` | Balance and recent ledger entries |

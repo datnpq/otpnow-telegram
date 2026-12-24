@@ -122,6 +122,22 @@ const avatar = (p) => { // p: 0..1, loops
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '24', '-i', join(tmp, 'avatar-%03d.png'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '-movflags', '+faststart', '-an', join(COVERS, 'avatar.mp4')]);
 }
 
+// ---------- welcome picture, shown before Start (set it in @BotFather: Edit Description Picture) ----------
+const welcome = (at) => {
+  const cells = Array.from({ length: 5 }, (_, i) => {
+    const p = Math.min(1, Math.max(0, (at - 0.5 - i * 0.24) / 0.22));
+    return `<i class="${p > 0.5 ? 'ok' : ''}" style="transform:scale(${1 + 0.12 * Math.sin(p * Math.PI)})">${p > 0.5 ? '✓' : '•'}</i>`;
+  }).join('');
+  return `<style>*{box-sizing:border-box;margin:0}body{${FONT};width:640px;height:360px;overflow:hidden;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;background:linear-gradient(120deg,#0b1220,#12305a 55%,#2b1f6b)}
+.h{display:flex;align-items:center;gap:18px;font-size:58px;font-weight:800;letter-spacing:-2px}.logo{width:72px;height:72px;padding:14px;border-radius:21px;background:linear-gradient(135deg,#2aabee,#7c5cff)}
+.c{display:flex;gap:13px}.c i{font-style:normal;width:66px;height:78px;border-radius:17px;background:#ffffff14;border:2px solid #ffffff30;display:grid;place-items:center;font-size:40px;font-weight:800}.c .ok{background:linear-gradient(145deg,#16a34a,#2dd4bf);border-color:#ffffff50}
+p{font-size:21px;font-weight:600;color:#c9d6ea}</style><div class="h"><div class="logo">${BOLT}</div>OTP Now</div><div class="c">${cells}</div><p>SMS&nbsp; · &nbsp;USDT&nbsp; · &nbsp;EN / VI</p>`;
+};
+const welcomeFrames = [];
+for (let at = 0; at < 2; at += 1 / 15) welcomeFrames.push([welcome(at), 1 / 15]);
+welcomeFrames.push([welcome(9), 2.2]);
+await Promise.all([gif('bot/welcome', welcomeFrames, 640, 360, 1), png('bot/welcome', welcome(9), 640, 360, 1)]);
+
 const buying = [
   record('demo-buy', 'en', async ({ h, user, snap, tap, still }) => {
     user.fund(12_500_000); await user.press('home');

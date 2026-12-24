@@ -64,6 +64,23 @@ test('PAUSED in the configuration cannot be lifted from the chat', async () => {
   assert.match(user.last().text, /Temporarily closed/);
 });
 
+test('admins can try payments and purchases while customers cannot', async () => {
+  await setup({ PAUSED: 'true' });
+  const admin = h.person(1);
+  await admin.say('/start');
+  await admin.press('accept');
+  await h.app.deposits.tick();
+  await admin.say('/topup'); await admin.tap('BEP20'); await admin.tap('$5');
+  const { amount } = h.app.db.get('SELECT * FROM deposits WHERE user_id = 1');
+  h.state.head = 1010; h.state.logs = [bscLog(amount)];
+  await h.app.deposits.tick();
+  assert.equal(admin.balance(), amount);
+  await admin.press('c:907:9'); await admin.tap('Cheapest');
+  assert.equal(h.state.purchases.size, 1);
+  await user.press('d:bep20:10');
+  assert.match(user.last().text, /Temporarily closed/);
+});
+
 test('Thai numbers are not sold by either provider, unless the setting is changed', async () => {
   await setup({ HEROSMS_API_KEY: 'hero-key' });
   await user.press('s:907:0');
