@@ -44,7 +44,7 @@ export function loadConfig(env = process.env) {
     adminIds: list('ADMIN_IDS', '').map(Number),
     support: text('SUPPORT_USERNAME').replace(/^@/, ''),
     wallets: { bep20: text('USDT_BEP20_ADDRESS'), trc20: text('USDT_TRC20_ADDRESS') },
-    bscRpcUrls: list('BSC_RPC_URLS', 'https://bsc-rpc.publicnode.com'),
+    bscRpcUrls: list('BSC_RPC_URLS', 'https://bsc.api.pocket.network,https://rpc-bsc.48.club,https://bsc-rpc.publicnode.com'),
     tronUrl: text('TRON_API_URL', 'https://api.trongrid.io'),
     tronKey: text('TRON_API_KEY'),
     minDeposit: money('MIN_DEPOSIT_USD', '2'),

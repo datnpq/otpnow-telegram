@@ -120,3 +120,23 @@ test('a deposit made before the very first scan is found', async () => {
   await h.app.deposits.tick();
   assert.equal(user.balance(), d.amount);
 });
+
+test('a BEP20 transfer that a lagging node first left out is still found, once', async () => {
+  const d = await request('BEP20');
+  h.state.head = 1005;
+  await h.app.deposits.tick(); // the node answers "no transfers" although block 1001 has one
+  h.state.head = 1020; h.state.logs = [bscLog(d.amount, { block: 1001 })];
+  await h.app.deposits.tick();
+  h.state.head = 1030;
+  await h.app.deposits.tick();
+  assert.equal(user.balance(), d.amount);
+});
+
+test('a broken BSC node is replaced by the next one', async () => {
+  const d = await request('BEP20');
+  const { rpcUrls } = h.app.deposits.scanners.bep20;
+  rpcUrls.unshift(rpcUrls[0].replace('/bsc', '/v1/accounts/x')); // answers, but not with a result
+  h.state.head = 1010; h.state.logs = [bscLog(d.amount)];
+  await h.app.deposits.tick();
+  assert.equal(user.balance(), d.amount);
+});

@@ -190,7 +190,7 @@ Everything is set in `.env`; see [`.env.example`](.env.example) for the full lis
 | `USDT_BEP20_ADDRESS` | *disabled* | Your BNB Smart Chain wallet |
 | `USDT_TRC20_ADDRESS` | *disabled* | Your TRON wallet |
 | `TRON_API_KEY` | | Free [TronGrid](https://www.trongrid.io) key; recommended, as anonymous access is heavily rate-limited |
-| `BSC_RPC_URLS` | publicnode | Comma-separated RPC nodes that support `eth_getLogs` |
+| `BSC_RPC_URLS` | three public nodes | Comma-separated RPC nodes that support `eth_getLogs`, tried in order. A free private key (NodeReal, Alchemy, ...) is more dependable |
 | `PRICE_MARKUP_PERCENT` | `30` | Your margin |
 | `PRICE_FIXED_FEE_USD` | `0.02` | Added to every number |
 | `MIN_DEPOSIT_USD` / `MAX_DEPOSIT_USD` | `2` / `1000` | Top-up limits |

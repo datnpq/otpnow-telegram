@@ -7,6 +7,9 @@ const MAX_SPAN = 1000;
 const MIN_SPAN = 10;
 // Public nodes prune logs after roughly 10-20k blocks.
 const KEEP_BLOCKS = 9000;
+// About a minute is read again each time, in case a node behind a load balancer was lagging and
+// answered "no transfers" for blocks it had not seen yet. Transfers are recorded once.
+const OVERLAP = 150;
 
 export class BscScanner {
   constructor({ address, rpcUrls, db }) {
@@ -16,36 +19,43 @@ export class BscScanner {
     this.db = db;
   }
 
-  async #rpc(method, params) {
-    let last;
+  async #rpc(url, method, params) {
+    const { status, body } = await fetchJson(url, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    if (body?.result != null) return body.result;
+    throw new Error(body?.error?.message ?? `HTTP ${status}`);
+  }
+
+  /** Try each node in turn. One node serves a whole attempt: mixing them could pair a fresh head with a node that lacks those blocks. */
+  async #withNode(fn) {
+    const errors = [];
     for (const url of this.rpcUrls) {
-      try {
-        const { status, body } = await fetchJson(url, {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        });
-        if (body?.result != null) return body.result;
-        last = new Error(`BSC ${method}: ${body?.error?.message ?? `HTTP ${status}`}`);
-      } catch (error) { last = new Error(`BSC ${method}: ${error.message}`); }
+      try { return await fn(url); } catch (error) { errors.push(`${new URL(url).host}: ${error.message}`); }
     }
-    throw last;
+    throw new Error(`BSC: ${errors.join('; ')}`);
   }
 
   /** Only finalized blocks are read, so a credited deposit cannot be reorganised away. */
-  async #head() { return Number((await this.#rpc('eth_getBlockByNumber', ['finalized', false])).number); }
+  async #head(url) { return Number((await this.#rpc(url, 'eth_getBlockByNumber', ['finalized', false])).number); }
 
   /** Nobody is waiting for a payment: move the cursor without reading logs. */
-  async skip() { this.db.setMeta('bsc_block', await this.#head()); }
+  async skip() { this.db.setMeta('bsc_block', await this.#withNode((url) => this.#head(url))); }
 
-  /** Calls onTransfer for each incoming USDT transfer; the cursor only moves past handled blocks. */
-  async scan(onTransfer) {
-    const head = await this.#head();
+  /** Calls onTransfer for each incoming USDT transfer (possibly more than once); the cursor only moves past handled blocks. */
+  scan(onTransfer) { return this.#withNode((url) => this.#scan(url, onTransfer)); }
+
+  async #scan(url, onTransfer) {
+    const head = await this.#head(url);
     // The very first scan must store its starting point, or later ones would skip what lies between.
     if (this.db.getMeta('bsc_block') === null) this.db.setMeta('bsc_block', head);
-    let from = Number(this.db.getMeta('bsc_block')) + 1;
+    const cursor = Number(this.db.getMeta('bsc_block'));
+    if (head <= cursor) return null;
+    let from = cursor + 1 - OVERLAP;
     let gap = null;
-    if (head - from > KEEP_BLOCKS) {
-      gap = [from, head - KEEP_BLOCKS - 1];
+    if (head - cursor > KEEP_BLOCKS) {
+      gap = [cursor + 1, head - KEEP_BLOCKS - 1];
       from = head - KEEP_BLOCKS;
     }
     let span = MAX_SPAN;
@@ -53,7 +63,7 @@ export class BscScanner {
       const to = Math.min(from + span - 1, head);
       let logs;
       try {
-        logs = await this.#rpc('eth_getLogs', [{
+        logs = await this.#rpc(url, 'eth_getLogs', [{
           address: USDT_BEP20, topics: [TRANSFER, null, this.topic],
           fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}`,
         }]);
@@ -70,7 +80,7 @@ export class BscScanner {
           sender: `0x${log.topics[1].slice(26)}`, amount: fromUnits(log.data, 18), at: null,
         });
       }
-      this.db.setMeta('bsc_block', to);
+      if (to > cursor) this.db.setMeta('bsc_block', to);
       from = to + 1;
     }
     return gap;

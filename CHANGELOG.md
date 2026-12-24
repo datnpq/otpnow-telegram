@@ -4,6 +4,7 @@
 
 - Run on Cloudflare: webhook Worker plus a Durable Object with SQLite and alarms
 - Conversation state and alert throttling survive restarts
+- BEP20 scans fall back across three public nodes and re-read the last minute, so a lagging node cannot hide a payment
 - Fixed: a BEP20 payment could be missed when the very first scan ran with a deposit already open
 
 ## 1.0.0
