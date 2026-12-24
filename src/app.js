@@ -9,8 +9,8 @@ import { TronScanner } from './payments/tron.js';
 import { SmsPool } from './smspool.js';
 import { Telegram } from './telegram.js';
 
-export function createApp(config) {
-  const db = new Database(config.databasePath);
+export function createApp(config, driver) {
+  const db = new Database(driver);
   const tg = new Telegram(config.telegramToken, config.telegramUrl);
   const pool = new SmsPool(config.smspoolKey, config.smspoolUrl);
   const bot = new Bot({ tg, db, pool, config });
@@ -25,6 +25,7 @@ export function createApp(config) {
 
   async function checkProviderBalance() {
     const balance = await pool.balance();
+    db.setMeta('balance_checked', Date.now());
     if (balance < config.lowBalance) alertAdmins(`🏦 SMSPool balance is low: ${usd(balance)}. Top it up or purchases will fail.`, 'low-balance');
   }
   return { db, tg, pool, bot, orders, deposits, checkProviderBalance };

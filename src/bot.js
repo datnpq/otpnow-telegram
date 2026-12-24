@@ -16,8 +16,6 @@ const norm = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim
 export class Bot {
   #queues = new Map(); // user id -> promise: one user's updates run in order
   #rate = new Map();
-  #alerts = new Map();
-  #input = new Map(); // user id -> what the next text message means
 
   constructor({ tg, db, pool, config }) { Object.assign(this, { tg, db, pool, config }); }
   /** Orders and Deposits need the bot's notifiers, so they are attached afterwards. */
@@ -56,6 +54,8 @@ export class Bot {
       from.id, from.username ?? null, from.first_name ?? '', from.language_code?.startsWith('vi') ? 'vi' : 'en', Date.now());
     return this.#load(from.id);
   }
+  /** What the user's next text message means. Stored, because the process may be restarted any time. */
+  #expect(ctx, input) { this.db.run('UPDATE users SET input = ? WHERE id = ?', input && JSON.stringify(input), ctx.user.id); }
   #load(id) { return this.db.get('SELECT * FROM users WHERE id = ?', id); }
 
   #tooFast(id) {
@@ -78,7 +78,7 @@ export class Bot {
     const text = message.text.trim();
     if (text.startsWith('/')) return this.#command(ctx, text, message);
     if (!ctx.user.terms_at) return this.#terms(ctx);
-    const input = this.#input.get(ctx.user.id);
+    const input = JSON.parse(ctx.user.input ?? 'null');
     if (input?.kind === 'amount') return this.#deposit(ctx, input.network, parseUsd(text.replace(',', '.').replace('$', '')));
     if (input?.kind === 'country') return this.#countries(ctx, input.serviceId, 0, text);
     return this.#search(ctx, text);
@@ -132,7 +132,7 @@ export class Bot {
 
   #home(ctx) {
     const m = t(ctx.user);
-    this.#input.delete(ctx.user.id);
+    this.#expect(ctx, null);
     return this.#show(ctx, m.home(esc(ctx.user.name), usd(ctx.user.balance)), [
       [button(m.buy, 'buy')],
       [button(m.topup, 'topup'), button(m.orders, 'orders')],
@@ -149,7 +149,7 @@ export class Bot {
 
   async #services(ctx) {
     const m = t(ctx.user);
-    this.#input.delete(ctx.user.id);
+    this.#expect(ctx, null);
     const all = await this.pool.services();
     const popular = POPULAR.map((id) => all.find((s) => s.id === id)).filter((s) => this.#allowed(s));
     return this.#show(ctx, m.pickService, [...this.#serviceButtons(popular), [button(m.menu, 'home')]]);
@@ -174,7 +174,7 @@ export class Bot {
     if (!service) return this.#show(ctx, m.noCountries, [nav]);
     const all = await this.pool.countries(serviceId);
     if (!all.length) return this.#show(ctx, m.noCountries, [nav]);
-    this.#input.set(ctx.user.id, { kind: 'country', serviceId });
+    this.#expect(ctx, { kind: 'country', serviceId });
     const q = norm(filter);
     const list = q ? all.filter((c) => norm(c.name).includes(q) || norm(c.iso) === q).slice(0, PAGE) : all;
     // No such country: the user is more likely looking for another service.
@@ -246,7 +246,7 @@ export class Bot {
 
   #orders(ctx) {
     const m = t(ctx.user);
-    this.#input.delete(ctx.user.id);
+    this.#expect(ctx, null);
     const list = this.orders.recent(ctx.user.id);
     if (!list.length) return this.#show(ctx, m.noOrders, [[button(m.buy, 'buy')], [button(m.menu, 'home')]]);
     const icon = { buying: '⏳', active: '📲', completed: '✅', refunded: '↩️' };
@@ -275,7 +275,7 @@ export class Bot {
 
   #networks(ctx) {
     const m = t(ctx.user);
-    this.#input.delete(ctx.user.id);
+    this.#expect(ctx, null);
     const networks = this.deposits.networks;
     if (!networks.length) return this.#show(ctx, m.noNetworks, [[button(m.menu, 'home')]]);
     return this.#show(ctx, m.pickNetwork(usd(ctx.user.balance)), [
@@ -286,7 +286,7 @@ export class Bot {
   #amounts(ctx, network) {
     const m = t(ctx.user);
     if (!this.deposits.networks.includes(network)) return this.#networks(ctx);
-    this.#input.set(ctx.user.id, { kind: 'amount', network });
+    this.#expect(ctx, { kind: 'amount', network });
     const presets = [5, 10, 20, 50, 100, 200].filter((v) => v * 1e6 >= this.config.minDeposit && v * 1e6 <= this.config.maxDeposit);
     return this.#show(ctx, m.pickAmount(NETWORKS[network], usd(this.config.minDeposit), usd(this.config.maxDeposit)),
       [...rows(presets.map((v) => button(`$${v}`, `d:${network}:${v}`)), 3), [button(m.back, 'topup')]]);
@@ -298,7 +298,7 @@ export class Bot {
     if (amount === null || amount < this.config.minDeposit || amount > this.config.maxDeposit) {
       return this.#show(ctx, m.badAmount(usd(this.config.minDeposit), usd(this.config.maxDeposit)), [[button(m.back, 'topup')]]);
     }
-    this.#input.delete(ctx.user.id);
+    this.#expect(ctx, null);
     const { deposit, error } = this.deposits.create(ctx.user.id, network, amount);
     if (error) return this.#show(ctx, m.tooManyDeposits, [[button(m.menu, 'home')]]);
     const address = this.config.wallets[network];
@@ -357,8 +357,8 @@ export class Bot {
   alertAdmins(text, key) {
     console.warn(text);
     if (key) {
-      if (Date.now() - (this.#alerts.get(key) ?? 0) < 3_600_000) return;
-      this.#alerts.set(key, Date.now());
+      if (Date.now() - Number(this.db.getMeta(`alert:${key}`) ?? 0) < 3_600_000) return;
+      this.db.setMeta(`alert:${key}`, Date.now());
     }
     for (const id of this.config.adminIds) this.tg.send(id, esc(text)).catch((e) => console.error('Alert:', e.message));
   }

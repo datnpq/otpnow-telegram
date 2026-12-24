@@ -64,11 +64,31 @@ npm run check
 npm start
 ```
 
-Gửi `/id` cho bot, điền số nhận được vào `ADMIN_IDS` rồi khởi động lại. Hoặc dùng Docker:
+Hoặc dùng Docker:
 
 ```bash
 docker compose up -d --build
 ```
+
+Cuối cùng, gửi `/id` cho bot, điền số nhận được vào `ADMIN_IDS` rồi khởi động lại.
+
+### ☁️ Chạy 24/7 trên Cloudflare
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/datnpq/otpnow-telegram)
+
+Hoặc từ bản clone:
+
+```bash
+npm install
+```
+
+```bash
+npx wrangler deploy
+```
+
+Thêm `TELEGRAM_BOT_TOKEN`, `SMSPOOL_API_KEY` và địa chỉ ví trong **Worker → Settings → Variables and Secrets**, rồi **mở URL của Worker một lần** để kết nối với Telegram. Dữ liệu nằm trong SQLite của Durable Object, khôi phục được về bất kỳ thời điểm nào trong 30 ngày gần nhất. Nên đặt `TRON_API_KEY`, vì các Worker dùng chung IP nên dễ bị TronGrid giới hạn.
+
+Mỗi token chỉ chạy **một** nơi: Cloudflare hoặc server riêng.
 
 > [!WARNING]
 > Chỉ dùng ví **do bạn giữ khoá**. Đừng dán địa chỉ nạp mà website khác hoặc sàn tạo ra cho một lần thanh toán: tiền gửi vào đó về sau có thể mất.

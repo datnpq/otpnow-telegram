@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "otpnow-telegram",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Settings live in the dashboard (or `wrangler secret put`), never in this public file.
+  "keep_vars": true,
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "BOT", "class_name": "BotObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotObject"] }],
+  // Restarts the alarm chain should it ever stop.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true }
+}

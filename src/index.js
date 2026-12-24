@@ -2,13 +2,16 @@ import { existsSync } from 'node:fs';
 import { createApp, run } from './app.js';
 import { loadConfig } from './config.js';
 import { profile } from './profile.js';
+import { nodeDriver } from './sqlite-node.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
 try {
   const config = loadConfig();
-  const app = createApp(config);
+  const app = createApp(config, nodeDriver(config.databasePath));
   const me = await app.tg.call('getMe');
+  const { url } = await app.tg.call('getWebhookInfo');
+  if (url) throw new Error(`This bot already runs elsewhere (webhook at ${new URL(url).host}). Stop that deployment and call deleteWebhook, or use another token.`);
   await profile(app.tg);
 
   const controller = new AbortController();

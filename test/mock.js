@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { USDT_BEP20 } from '../src/payments/bsc.js';
+import { nodeDriver } from '../src/sqlite-node.js';
 import { USDT_TRC20 } from '../src/payments/tron.js';
 
 export const WALLET = { bep20: `0x${'ab'.repeat(20)}`, trc20: 'TJRabPrwbZy45sbavfcjinPJC18kjpRTv8' };
@@ -26,6 +27,7 @@ export async function startMock() {
     if (method === 'deleteMessage') state.chat.delete(p.message_id);
     if (method === 'answerCallbackQuery') state.toast = p.text ?? null;
     if (method === 'getUpdates') return [];
+    if (method === 'setWebhook') state.webhook = p;
     return true;
   };
 
@@ -59,6 +61,7 @@ export async function startMock() {
   };
 
   const rpc = ({ method, params }) => {
+    state.rpc = (state.rpc ?? 0) + 1;
     if (method === 'eth_getBlockByNumber') return { result: { number: `0x${state.head.toString(16)}` } };
     const [from, to] = [Number(params[0].fromBlock), Number(params[0].toBlock)];
     if (to - from + 1 > state.logLimit) return { error: { message: 'query exceeds max results' } };
@@ -99,8 +102,8 @@ export async function harness(env = {}) {
   const app = createApp(loadConfig({
     TELEGRAM_BOT_TOKEN: 'test', SMSPOOL_API_KEY: 'test', TELEGRAM_API_URL: mock.url, SMSPOOL_API_URL: mock.url,
     BSC_RPC_URLS: `${mock.url}/bsc`, TRON_API_URL: mock.url, USDT_BEP20_ADDRESS: WALLET.bep20, USDT_TRC20_ADDRESS: WALLET.trc20,
-    ADMIN_IDS: '1', DATABASE_PATH: ':memory:', ...env,
-  }));
+    ADMIN_IDS: '1', ...env,
+  }), nodeDriver(':memory:'));
   let update = 1;
   const person = (id, lang = 'en', name = 'Alex') => {
     const from = { id, first_name: name, language_code: lang };

@@ -111,3 +111,12 @@ test('typed amounts are validated', async () => {
   await user.say('25,5');
   assert.ok(latest().amount > 25_490_000 && latest().amount < 25_500_000);
 });
+
+test('a deposit made before the very first scan is found', async () => {
+  h.app.db.run("DELETE FROM meta WHERE key IN ('bsc_block', 'tron_ms')");
+  const d = await request('BEP20');
+  await h.app.deposits.tick();
+  h.state.head = 1010; h.state.logs = [bscLog(d.amount)];
+  await h.app.deposits.tick();
+  assert.equal(user.balance(), d.amount);
+});

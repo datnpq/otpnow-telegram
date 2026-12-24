@@ -63,7 +63,8 @@ Built to show how to handle real money and unreliable APIs without losing either
 | 🔐 **No private keys** | The server only ever knows your public addresses |
 | 🛡 **Abuse controls** | Terms gate, blocked services, order limits, rate limit, bans |
 | 🌐 **Two languages** | English and Vietnamese, detected automatically |
-| 📦 **Zero dependencies** | Node's built-in `fetch`, `sqlite` and test runner; no `npm install` |
+| ☁️ **Runs on Cloudflare** | One Worker and one Durable Object with built-in SQLite; no server to look after |
+| 📦 **Zero runtime dependencies** | On Node it uses the built-in `fetch` and `sqlite`; no `npm install` |
 
 ## 🚀 Quick start
 
@@ -85,6 +86,26 @@ npm run check
 npm start
 ```
 
+### ☁️ On Cloudflare, 24/7
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/datnpq/otpnow-telegram)
+
+Or from a clone:
+
+```bash
+npm install
+```
+
+```bash
+npx wrangler deploy
+```
+
+Add `TELEGRAM_BOT_TOKEN`, `SMSPOOL_API_KEY` and your wallet addresses under **Worker → Settings → Variables and Secrets**, then **open the Worker's URL once**: that connects Telegram to it. Dashboard settings survive later deployments.
+
+The database is the SQLite storage of a Durable Object, which Cloudflare can restore to any point in the last 30 days. The bot sleeps when nobody is waiting and is designed to fit the free plan at small scale. Set `TRON_API_KEY` here: Workers share IP addresses, so anonymous TronGrid access is likely to be throttled.
+
+### First steps
+
 Send `/id` to your bot, put the number in `ADMIN_IDS` and restart. That's it.
 
 <details>
@@ -94,7 +115,7 @@ Send `/id` to your bot, put the number in `ADMIN_IDS` and restart. That's it.
 docker compose up -d --build
 ```
 
-Balances live in the `data` volume, so back it up. The bot uses long polling: it needs no domain, open port or HTTPS certificate. Run **one** instance per token.
+Balances live in the `data` volume, so back it up. The bot uses long polling: it needs no domain, open port or HTTPS certificate. Run **one** instance per token: either Cloudflare or your own server, not both.
 </details>
 
 ## 🧠 How it works
@@ -197,13 +218,15 @@ Admins are also alerted about a low SMSPool balance, unmatched payments and orde
 
 ```text
 src/
-├── index.js        entry point
+├── index.js        entry point on Node and Docker
+├── worker.js       entry point on Cloudflare
 ├── app.js          wiring and background loops
 ├── bot.js          screens, buttons, admin commands
 ├── orders.js       order state machine and refunds
 ├── payments/       deposit matching, BSC and TRON scanners
 ├── smspool.js      SMSPool client
-├── db.js           SQLite schema and ledger
+├── db.js           schema and ledger
+├── sqlite-*.js     drivers for Node and Durable Objects
 ├── money.js        integer money
 └── i18n.js         English and Vietnamese texts
 test/               tests plus a mock of Telegram, SMSPool, BSC and TRON
@@ -213,7 +236,7 @@ test/               tests plus a mock of Telegram, SMSPool, BSC and TRON
 npm test
 ```
 
-The tests cover double taps, lost replies, races between a code and a cancellation, fake tokens, replayed blocks and more. They need no keys, network or money.
+The tests cover double taps, lost replies, races between a code and a cancellation, fake tokens, replayed blocks and more. They need no keys, network or money. `npm run test:worker` plays the main flows in Cloudflare's own runtime.
 
 ## ❓ FAQ
 
@@ -226,8 +249,8 @@ The bot alerts you with the transaction and a ready-made <code>/assign</code> co
 <details><summary><b>Can I use my exchange deposit address?</b></summary>
 Better not. Exchanges can change addresses or apply their own minimums, and you do not control the keys.</details>
 
-<details><summary><b>Can I host it on a serverless platform?</b></summary>
-Not as is. It is one long-running process with a local SQLite file; any small VPS is enough.</details>
+<details><summary><b>Why a Durable Object and not D1?</b></summary>
+Money needs read-then-write steps that nothing can interrupt. A Durable Object runs them in one synchronous transaction right next to its database, and its alarms replace the polling loop.</details>
 
 <details><summary><b>Why are PayPal, banks and similar services missing?</b></summary>
 SMSPool's terms do not allow numbers to be used for financial, identity, telecom or government services, so the bot hides them.</details>

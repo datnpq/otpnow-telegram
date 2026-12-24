@@ -22,7 +22,7 @@ export const isEvmAddress = (address) => /^0x[0-9a-fA-F]{40}$/.test(address) && 
 
 export function loadConfig(env = process.env) {
   const errors = [];
-  const text = (key, fallback = '') => (env[key] ?? '').trim() || fallback;
+  const text = (key, fallback = '') => String(env[key] ?? '').trim() || fallback;
   const list = (key, fallback) => text(key, fallback).split(',').map((s) => s.trim()).filter(Boolean);
   const required = (key) => text(key) || (errors.push(`${key} is required`), '');
   const money = (key, fallback) => {

@@ -1,12 +1,8 @@
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, username TEXT, name TEXT, lang TEXT NOT NULL DEFAULT 'en',
   balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
-  banned INTEGER NOT NULL DEFAULT 0, terms_at INTEGER, created_at INTEGER NOT NULL
+  banned INTEGER NOT NULL DEFAULT 0, terms_at INTEGER, input TEXT, created_at INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE IF NOT EXISTS ledger (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
@@ -43,40 +39,24 @@ CREATE TABLE IF NOT EXISTS transfers (
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 `;
 
+/**
+ * Schema and ledger rules on top of a small synchronous driver ({ exec, all, run, tx, close }),
+ * so the same code runs on Node (sqlite-node.js) and Cloudflare Durable Objects (sqlite-do.js).
+ */
 export class Database {
-  #db;
-  #statements = new Map();
-
-  constructor(path) {
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    this.#db = new DatabaseSync(path);
-    this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-    this.#db.exec(SCHEMA);
+  #driver;
+  constructor(driver) {
+    this.#driver = driver;
+    driver.exec(SCHEMA);
   }
 
-  #prepare(sql) {
-    let s = this.#statements.get(sql);
-    if (!s) this.#statements.set(sql, (s = this.#db.prepare(sql)));
-    return s;
-  }
-  get(sql, ...args) { return this.#prepare(sql).get(...args); }
-  all(sql, ...args) { return this.#prepare(sql).all(...args); }
+  all(sql, ...args) { return this.#driver.all(sql, args); }
+  get(sql, ...args) { return this.#driver.all(sql, args)[0]; }
   /** Returns the number of changed rows. */
-  run(sql, ...args) { return Number(this.#prepare(sql).run(...args).changes); }
-  close() { this.#db.close(); }
-
+  run(sql, ...args) { return this.#driver.run(sql, args); }
   /** Synchronous transaction: nothing else in the process can interleave with fn. */
-  tx(fn) {
-    this.#db.exec('BEGIN IMMEDIATE');
-    try {
-      const result = fn();
-      this.#db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      this.#db.exec('ROLLBACK');
-      throw error;
-    }
-  }
+  tx(fn) { return this.#driver.tx(fn); }
+  close() { this.#driver.close(); }
 
   getMeta(key) { return this.get('SELECT value FROM meta WHERE key = ?', key)?.value ?? null; }
   setMeta(key, value) {

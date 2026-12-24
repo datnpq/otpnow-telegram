@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- Run on Cloudflare: webhook Worker plus a Durable Object with SQLite and alarms
+- Conversation state and alert throttling survive restarts
+- Fixed: a BEP20 payment could be missed when the very first scan ran with a deposit already open
+
 ## 1.0.0
 
 - Buy SMS numbers through SMSPool: search, country list, live price, stock and success rate

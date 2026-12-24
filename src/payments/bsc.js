@@ -40,7 +40,9 @@ export class BscScanner {
   /** Calls onTransfer for each incoming USDT transfer; the cursor only moves past handled blocks. */
   async scan(onTransfer) {
     const head = await this.#head();
-    let from = Number(this.db.getMeta('bsc_block') ?? head) + 1;
+    // The very first scan must store its starting point, or later ones would skip what lies between.
+    if (this.db.getMeta('bsc_block') === null) this.db.setMeta('bsc_block', head);
+    let from = Number(this.db.getMeta('bsc_block')) + 1;
     let gap = null;
     if (head - from > KEEP_BLOCKS) {
       gap = [from, head - KEEP_BLOCKS - 1];

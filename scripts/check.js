@@ -4,6 +4,7 @@ import { loadConfig } from '../src/config.js';
 import { Database } from '../src/db.js';
 import { usd } from '../src/money.js';
 import { BscScanner } from '../src/payments/bsc.js';
+import { nodeDriver } from '../src/sqlite-node.js';
 import { TronScanner } from '../src/payments/tron.js';
 import { SmsPool } from '../src/smspool.js';
 import { Telegram } from '../src/telegram.js';
@@ -13,7 +14,7 @@ let config;
 try { config = loadConfig(); } catch (error) { console.error(error.message); process.exit(1); }
 
 const pool = new SmsPool(config.smspoolKey, config.smspoolUrl);
-const db = new Database(':memory:');
+const db = new Database(nodeDriver(':memory:'));
 const checks = {
   Telegram: async () => `@${(await new Telegram(config.telegramToken, config.telegramUrl).call('getMe')).username}`,
   'SMSPool key': async () => `balance ${usd(await pool.balance())}`,
