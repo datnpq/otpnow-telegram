@@ -18,7 +18,7 @@ export function createApp(config, driver) {
     smspool: new SmsPool(config.smspoolKey, config.smspoolUrl),
     ...(config.herosmsKey && { herosms: new HeroSms(config.herosmsKey, config.herosmsUrl) }),
   };
-  const bot = new Bot({ tg, db, pools, catalog: new Catalog(pools), config });
+  const bot = new Bot({ tg, db, pools, catalog: new Catalog(pools, config.blockedCountries), config });
   const alertAdmins = (text, key) => bot.alertAdmins(text, key);
   const scanners = {
     ...(config.wallets.bep20 && { bep20: new BscScanner({ address: config.wallets.bep20, rpcUrls: config.bscRpcUrls, db }) }),

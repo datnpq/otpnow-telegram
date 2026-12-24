@@ -39,6 +39,7 @@ Minh hoạ cách xử lý tiền thật và API không ổn định mà không l
 - 🌍 Toàn bộ danh mục SMSPool: hơn 1.400 dịch vụ, tìm kiếm được, quốc gia xếp theo giá
 - 🔀 Nguồn số thứ hai (tuỳ chọn): thêm `HEROSMS_API_KEY` để khách so giá hai máy chủ
 - 📷 Mã QR địa chỉ ví khi nạp tiền, bot tự tạo; phí chuyển do người nạp chịu
+- ⏸ Chế độ tạm dừng (`PAUSED` hoặc `/pause`) và danh sách nước không bán (`BLOCKED_COUNTRIES`, mặc định `TH`)
 - 📈 Giá, tồn kho và tỉ lệ thành công theo thời gian thực; chọn *rẻ nhất* hoặc *tỉ lệ cao nhất*
 - ⚡️ Mã tự hiện trong chat, chạm một lần để sao chép
 - ↩️ Tự động hoàn tiền khi không có mã, huỷ đơn hoặc hết hàng
@@ -107,6 +108,7 @@ Sơ đồ chi tiết nằm trong [README tiếng Anh](README.md#-how-it-works), 
 
 | Lệnh | Tác dụng |
 |---|---|
+| `/pause` · `/resume` | Tạm dừng hoặc mở lại việc mua số và nạp tiền; đơn đang mở vẫn chạy |
 | `/stats` | Người dùng, số dư đang nợ khách, doanh thu, số dư nhà cung cấp |
 | `/user ID` | Số dư và biến động gần đây |
 | `/credit ID SỐ_TIỀN` | Cộng tiền (số âm để trừ) |

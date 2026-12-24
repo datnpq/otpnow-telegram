@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- Pause mode: `/pause`, `/resume` or `PAUSED=true` stop new purchases and top-ups while open ones finish
+- `BLOCKED_COUNTRIES`: numbers of these countries are never sold (default: Thailand)
+
 ## 1.2.0
 
 - HeroSMS as an optional second provider: prices of both are compared, and one being down does not affect the other

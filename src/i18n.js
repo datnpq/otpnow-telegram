@@ -44,6 +44,7 @@ Orders are logged per user, and abuse leads to a ban.`,
   depositPaid: (a, b) => `🎉 <b>${a} received!</b>\n\n💰 New balance: <b>${b}</b>`,
   depositExpired: (a) => `⌛️ The request for ${a} USDT has expired. Do not pay it now; create a new one.\n\nAlready sent it? It will still be credited automatically within 24 hours.`,
   depositCancelled: '✖️ Payment request cancelled. Please do not pay it.',
+  paused: (b) => `⏸ <b>Temporarily closed</b>\n\nNew purchases and top-ups are paused. Orders and payments you already started will still be completed.\n\n💰 Your balance is safe: <b>${b}</b>`,
   banned: '⛔️ Your access has been suspended.', error: '🛠 Something went wrong. Please try again.', slow: 'Slow down a little 🙂',
   creditNotice: (a, b) => `💰 Balance adjusted by <b>${a}</b>. New balance: <b>${b}</b>`,
 };
@@ -94,6 +95,7 @@ Mọi đơn đều được ghi lại theo người dùng, vi phạm sẽ bị k
   depositPaid: (a, b) => `🎉 <b>Đã nhận ${a}!</b>\n\n💰 Số dư mới: <b>${b}</b>`,
   depositExpired: (a) => `⌛️ Yêu cầu ${a} USDT đã hết hạn. Đừng chuyển nữa, hãy tạo yêu cầu mới.\n\nĐã chuyển rồi? Tiền vẫn được tự động cộng trong vòng 24 giờ.`,
   depositCancelled: '✖️ Đã huỷ yêu cầu nạp. Vui lòng không chuyển tiền.',
+  paused: (b) => `⏸ <b>Tạm ngưng phục vụ</b>\n\nTạm dừng mua số và nạp tiền mới. Đơn và khoản nạp đã tạo trước đó vẫn được xử lý.\n\n💰 Số dư của bạn vẫn giữ nguyên: <b>${b}</b>`,
   banned: '⛔️ Tài khoản của bạn đã bị khoá.', error: '🛠 Có lỗi xảy ra. Vui lòng thử lại.', slow: 'Chậm lại một chút nhé 🙂',
   creditNotice: (a, b) => `💰 Số dư được điều chỉnh <b>${a}</b>. Số dư mới: <b>${b}</b>`,
 };

@@ -57,6 +57,9 @@ export function loadConfig(env = process.env) {
     maxActiveOrders: number('MAX_ACTIVE_ORDERS', '5', 1),
     lowBalance: money('LOW_BALANCE_USD', '5'),
     blockedServices: null,
+    // Thailand punishes arranging or advertising the trade of SIM cards (technology crime decree, 2025).
+    blockedCountries: list('BLOCKED_COUNTRIES', 'TH').map((c) => c.toUpperCase()),
+    paused: /^(1|true|yes|on)$/i.test(text('PAUSED')),
     databasePath: text('DATABASE_PATH', './data/bot.db'),
   };
 

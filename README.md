@@ -191,6 +191,8 @@ Everything is set in `.env`; see [`.env.example`](.env.example) for the full lis
 | `TELEGRAM_BOT_TOKEN` | **required** | From @BotFather |
 | `SMSPOOL_API_KEY` | **required** | From your SMSPool settings |
 | `HEROSMS_API_KEY` | empty | Optional second provider |
+| `PAUSED` | empty | `true` stops new purchases and top-ups |
+| `BLOCKED_COUNTRIES` | `TH` | ISO codes of countries whose numbers are never sold, or `none` |
 | `ADMIN_IDS` | | Telegram IDs that get alerts and admin commands |
 | `USDT_BEP20_ADDRESS` | *disabled* | Your BNB Smart Chain wallet |
 | `USDT_TRC20_ADDRESS` | *disabled* | Your TRON wallet |
@@ -211,6 +213,7 @@ Everything is set in `.env`; see [`.env.example`](.env.example) for the full lis
 | Command | What it does |
 |---|---|
 | `/admin` | List the commands |
+| `/pause` · `/resume` | Stop or reopen purchases and top-ups; open orders still finish |
 | `/stats` | Users, money owed, revenue, provider balances |
 | `/user ID` | Balance and recent ledger entries |
 | `/credit ID AMOUNT` | Adjust a balance (negative to debit) |

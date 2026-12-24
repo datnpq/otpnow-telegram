@@ -22,7 +22,8 @@ function iso(name) {
 }
 
 export class Catalog {
-  constructor({ smspool, herosms }) { Object.assign(this, { smspool, herosms }); }
+  /** `blocked` lists ISO country codes that are never sold. */
+  constructor({ smspool, herosms }, blocked = []) { Object.assign(this, { smspool, herosms, blocked }); }
 
   services() { return this.smspool.services(); }
 
@@ -54,7 +55,7 @@ export class Catalog {
       if (same) { same.refs.herosms = ref; same.cost = Math.min(same.cost, c.cost); }
       else merged.set(norm(name), { id: HERO_ONLY + c.id, name, iso: iso(name), cost: c.cost, refs: { herosms: ref } });
     }
-    return [...merged.values()].sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+    return [...merged.values()].filter((c) => !this.blocked.includes(c.iso.slice(0, 2))).sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
   }
 
   /** Live offers for one entry of countries(). Customers see "server 1/2", not the provider's name. */

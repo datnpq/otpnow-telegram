@@ -79,10 +79,19 @@ export class Bot {
     const text = message.text.trim();
     if (text.startsWith('/')) return this.#command(ctx, text, message);
     if (!ctx.user.terms_at) return this.#terms(ctx);
+    if (this.#paused) return this.#closed(ctx);
     const input = JSON.parse(ctx.user.input ?? 'null');
     if (input?.kind === 'amount') return this.#deposit(ctx, input.network, parseUsd(text.replace(',', '.').replace('$', '')));
     if (input?.kind === 'country') return this.#countries(ctx, input.serviceId, 0, text);
     return this.#search(ctx, text);
+  }
+
+  /** No new purchases or payments. Open orders, refunds and payments already requested carry on. */
+  get #paused() { return this.config.paused || this.db.getMeta('paused') === '1'; }
+  #closed(ctx) {
+    const m = t(ctx.user);
+    this.#expect(ctx, null);
+    return this.#show(ctx, m.paused(usd(ctx.user.balance)), [[button(m.orders, 'orders')], [button(m.menu, 'home')]]);
   }
 
   async #command(ctx, text, message) {
@@ -91,6 +100,7 @@ export class Bot {
     if (name === 'id') return this.#show(ctx, `<code>${ctx.user.id}</code>`);
     if (this.config.adminIds.includes(ctx.user.id) && await this.#admin(ctx, name, args, message)) return undefined;
     if (!ctx.user.terms_at || name === 'terms') return this.#terms(ctx);
+    if (this.#paused && ['buy', 'topup'].includes(name)) return this.#closed(ctx);
     return { buy: () => this.#services(ctx), topup: () => this.#networks(ctx), orders: () => this.#orders(ctx) }[name]?.() ?? this.#home(ctx);
   }
 
@@ -106,6 +116,7 @@ export class Bot {
       return this.#home(ctx);
     }
     if (!ctx.user.terms_at) return this.#terms(ctx);
+    if (this.#paused && ['buy', 's', 'c', 'q', 'topup', 'n', 'd'].includes(action)) return this.#closed(ctx);
     switch (action) {
       case 'buy': return this.#services(ctx);
       case 's': return this.#countries(ctx, Number(a), Number(b) || 0);
@@ -403,14 +414,14 @@ export class Bot {
     const target = Number(args[0]);
     switch (name) {
       case 'admin':
-        return reply('🛠 <b>Admin</b>\n/stats\n/user ID\n/credit ID AMOUNT (negative to debit)\n/assign TXID USER_ID\n/ban ID · /unban ID');
+        return reply('🛠 <b>Admin</b>\n/stats\n/user ID\n/credit ID AMOUNT (negative to debit)\n/assign TXID USER_ID\n/ban ID · /unban ID\n/pause · /resume');
       case 'stats': {
         const users = this.db.get('SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS owed FROM users');
         const sold = this.db.get("SELECT COUNT(*) AS n, COALESCE(SUM(price), 0) AS revenue, COALESCE(SUM(cost), 0) AS cost FROM orders WHERE status = 'completed'");
         const open = this.db.get("SELECT COUNT(*) AS n FROM orders WHERE status IN ('buying','active')");
         const paid = this.db.get("SELECT COALESCE(SUM(delta), 0) AS total FROM ledger WHERE kind = 'deposit'");
         const balances = await Promise.all(Object.values(this.pools).map(async (p) => `🏦 ${p.name} balance: <b>${await p.balance().then(usd, () => 'unreachable')}</b>`));
-        return reply(`📊 <b>Stats</b>\n\n👥 Users: <b>${users.n}</b>\n💰 Owed to users: <b>${usd(users.owed)}</b>\n💳 Deposits: <b>${usd(paid.total)}</b>\n✅ Completed: <b>${sold.n}</b> · ⏳ Open: <b>${open.n}</b>\n📈 Revenue ${usd(sold.revenue)} − cost ${usd(sold.cost)} = <b>${usd(sold.revenue - sold.cost)}</b>\n\n${balances.join('\n')}`);
+        return reply(`📊 <b>Stats</b>${this.#paused ? ' · ⏸ PAUSED' : ''}\n\n👥 Users: <b>${users.n}</b>\n💰 Owed to users: <b>${usd(users.owed)}</b>\n💳 Deposits: <b>${usd(paid.total)}</b>\n✅ Completed: <b>${sold.n}</b> · ⏳ Open: <b>${open.n}</b>\n📈 Revenue ${usd(sold.revenue)} − cost ${usd(sold.cost)} = <b>${usd(sold.revenue - sold.cost)}</b>\n\n${balances.join('\n')}`);
       }
       case 'user': {
         const u = this.#load(target || 0);
@@ -434,6 +445,11 @@ export class Bot {
         await this.tg.send(user.id, t(user).depositPaid(usd(amount), usd(user.balance))).catch(() => {});
         return reply(`Credited ${usd(amount)}.`);
       }
+      case 'pause': case 'resume':
+        this.db.setMeta('paused', name === 'pause' ? 1 : 0);
+        return reply(this.#paused
+          ? `⏸ Paused: no new purchases or payments.${name === 'resume' ? ' PAUSED is set in the configuration, remove it there.' : ' /resume to reopen.'}`
+          : '▶️ Open again.');
       case 'ban': case 'unban':
         if (this.config.adminIds.includes(target)) return reply('Admins cannot be banned.');
         return reply(this.db.run('UPDATE users SET banned = ? WHERE id = ?', name === 'ban' ? 1 : 0, target || 0) ? 'Done.' : 'User not found.');
