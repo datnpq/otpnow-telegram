@@ -13,7 +13,7 @@ import { Telegram } from './telegram.js';
 
 export function createApp(config, driver) {
   const db = new Database(driver);
-  const tg = new Telegram(config.telegramToken, config.telegramUrl);
+  const tg = new Telegram(config.telegramToken, config.telegramUrl, config.artUrl);
   const pools = {
     smspool: new SmsPool(config.smspoolKey, config.smspoolUrl),
     ...(config.herosmsKey && { herosms: new HeroSms(config.herosmsKey, config.herosmsUrl) }),

@@ -5,7 +5,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 import { MATCH_WINDOW } from './payments/deposits.js';
-import { profile } from './profile.js';
+import { PROFILE, profile } from './profile.js';
 import { durableObjectDriver } from './sqlite-do.js';
 
 const IDLE = 10 * 60_000;
@@ -43,7 +43,10 @@ export class BotObject extends DurableObject {
         url: `${origin}/telegram`, secret_token: webhookSecret(this.config.telegramToken), allowed_updates: ['message', 'callback_query'],
       });
       db.setMeta(key, origin);
+    }
+    if (db.getMeta('profile') !== PROFILE) {
       await profile(tg);
+      db.setMeta('profile', PROFILE);
     }
     await this.watchdog();
   }

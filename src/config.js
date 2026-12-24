@@ -44,6 +44,7 @@ export function loadConfig(env = process.env) {
     herosmsKey: text('HEROSMS_API_KEY'),
     herosmsUrl: text('HEROSMS_API_URL', 'https://hero-sms.com/stubs/handler_api.php'),
     adminIds: list('ADMIN_IDS', '').map(Number),
+    artUrl: text('ART_URL', 'https://raw.githubusercontent.com/datnpq/otpnow-telegram/main/docs/assets/bot').replace(/^none$/i, '').replace(/\/$/, ''),
     support: text('SUPPORT_USERNAME').replace(/^@/, ''),
     wallets: { bep20: text('USDT_BEP20_ADDRESS'), trc20: text('USDT_TRC20_ADDRESS') },
     bscRpcUrls: list('BSC_RPC_URLS', 'https://bsc.api.pocket.network,https://rpc-bsc.48.club,https://bsc-rpc.publicnode.com'),

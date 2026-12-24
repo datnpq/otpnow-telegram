@@ -77,18 +77,31 @@ function chunk(type, data) {
   return out;
 }
 
-export function qrPng(text, { scale = 16, margin = 4 } = {}) {
+const PALETTE = [[0x3b, 0x82, 0xf6], [255, 255, 255], [0x0b, 0x12, 0x20]]; // brand blue, white, near-black
+
+/** The code on a white rounded card with a coloured frame. The quiet zone keeps the standard 4 modules. */
+export function qrPng(text, { scale = 16, margin = 4, frame = 2 } = {}) {
   const m = qrMatrix(text);
-  const width = (SIZE + 2 * margin) * scale;
-  const pixels = Buffer.alloc((width + 1) * width, 255);
+  const width = (SIZE + 2 * (margin + frame)) * scale;
+  const radius = 2.5 * scale;
+  const [from, to] = [frame * scale, width - frame * scale];
+  const inCard = (x, y) => {
+    if (x < from || y < from || x >= to || y >= to) return false;
+    const dx = Math.max(from + radius - x, x - (to - 1 - radius), 0);
+    const dy = Math.max(from + radius - y, y - (to - 1 - radius), 0);
+    return dx * dx + dy * dy <= radius * radius;
+  };
+  const pixels = Buffer.alloc((width + 1) * width); // each row starts with 0: no filter
   for (let y = 0; y < width; y++) {
-    pixels[y * (width + 1)] = 0; // no filter
-    const row = m[Math.floor(y / scale) - margin];
-    for (let x = 0; row && x < width; x++) if (row[Math.floor(x / scale) - margin]) pixels[y * (width + 1) + 1 + x] = 0;
+    const row = m[Math.floor(y / scale) - margin - frame];
+    for (let x = 0; x < width; x++) {
+      pixels[y * (width + 1) + 1 + x] = row?.[Math.floor(x / scale) - margin - frame] ? 2 : inCard(x, y) ? 1 : 0;
+    }
   }
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(width, 4);
-  header.set([8, 0, 0, 0, 0], 8); // 8-bit greyscale
-  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', header), chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]);
+  header.set([8, 3, 0, 0, 0], 8); // 8-bit palette
+  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', header), chunk('PLTE', Buffer.from(PALETTE.flat())),
+    chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]);
 }

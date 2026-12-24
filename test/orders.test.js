@@ -155,7 +155,7 @@ test('active order limit', async () => {
 test('search finds services, filters countries and hides blocked ones', async () => {
   await user.say('/buy');
   await user.say('discord');
-  assert.ok(user.last().keyboard.flat().some((b) => b.text === 'Discord'));
+  assert.ok(user.last().keyboard.flat().some((b) => b.text.endsWith('Discord')));
   await user.say('paypal');
   assert.match(user.last().text, /Nothing found/);
   await user.press('c:5000:9');

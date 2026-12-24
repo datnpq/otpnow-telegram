@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+- New look: cover pictures, coloured buttons, step numbers, a success-rate bar and a branded QR card
+- Wallet screen with the latest activity, a "How it works" screen (`/help`), and recently used services first
+- The confirmation screen says how much is missing when the balance is too low
+- Times are shown in the reader's own language and time zone
+- `ART_URL` replaces or disables the cover pictures; running deployments update their profile texts themselves
+
 ## 1.4.0
 
 - `/balances` lists everyone who still has a balance

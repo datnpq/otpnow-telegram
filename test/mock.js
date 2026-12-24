@@ -29,7 +29,7 @@ export async function startMock() {
     if (method === 'editMessageText' && state.chat.get(p.message_id)?.photo) return null;
     if (method === 'sendMessage' || method === 'editMessageText') {
       const id = p.message_id ?? state.nextMessage++;
-      const message = { id, text: p.text, keyboard: p.reply_markup?.inline_keyboard ?? [], edited: method === 'editMessageText' };
+      const message = { id, text: p.text, keyboard: p.reply_markup?.inline_keyboard ?? [], edited: method === 'editMessageText', cover: p.link_preview_options?.url };
       state.chat.set(id, message);
       state.sent.push({ chatId: p.chat_id, ...message });
       return { message_id: id };

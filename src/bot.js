@@ -1,12 +1,14 @@
 import { t } from './i18n.js';
 import { fmt, parseUsd, sellPrice, usd } from './money.js';
 import { qrPng } from './qr.js';
-import { button, copyButton, esc } from './telegram.js';
+import { button, copyButton, esc, timeTag } from './telegram.js';
 
 export const NETWORKS = { bep20: 'BNB Smart Chain (BEP20)', trc20: 'TRON (TRC20)' };
 // SMSPool service ids shown on the first screen
 const POPULAR = [907, 1012, 395, 329, 457, 924, 948, 671, 1072, 39, 868, 1371];
+const ICONS = { 907: '✈️', 1012: '🟢', 395: '🔎', 329: '📘', 457: '📸', 924: '🎵', 948: '𝕏', 671: '🤖', 1072: '🪟', 39: '🛒', 868: '🎮', 1371: '✳️' };
 const PAGE = 12;
+const meter = (percent) => '▰'.repeat(Math.round(percent / 10)).padEnd(10, '▱');
 
 const flag = (iso) => (/^[A-Z]{2}(_|$)/.test(iso) ? String.fromCodePoint(...[...iso.slice(0, 2)].map((c) => 0x1f1a5 + c.charCodeAt(0))) : '🌐');
 const short = (s, n = 28) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -68,10 +70,10 @@ export class Bot {
     return recent.length > 25;
   }
 
-  async #show(ctx, text, keyboard) {
+  async #show(ctx, text, keyboard, cover) {
     const sent = ctx.messageId
-      ? await this.tg.edit(ctx.user.id, ctx.messageId, text, keyboard)
-      : await this.tg.send(ctx.user.id, text, keyboard);
+      ? await this.tg.edit(ctx.user.id, ctx.messageId, text, keyboard, cover)
+      : await this.tg.send(ctx.user.id, text, keyboard, cover);
     ctx.messageId = sent.message_id ?? ctx.messageId;
   }
 
@@ -91,7 +93,7 @@ export class Bot {
   #closed(ctx) {
     const m = t(ctx.user);
     this.#expect(ctx, null);
-    return this.#show(ctx, m.paused(usd(ctx.user.balance)), [[button(m.orders, 'orders')], [button(m.menu, 'home')]]);
+    return this.#show(ctx, m.paused(usd(ctx.user.balance)), [[button(m.orders, 'orders')], [button(m.menu, 'home')]], 'paused');
   }
 
   async #command(ctx, text, message) {
@@ -101,7 +103,7 @@ export class Bot {
     if (this.config.adminIds.includes(ctx.user.id) && await this.#admin(ctx, name, args, message)) return undefined;
     if (!ctx.user.terms_at || name === 'terms') return this.#terms(ctx);
     if (this.#paused && ['buy', 'topup'].includes(name)) return this.#closed(ctx);
-    return { buy: () => this.#services(ctx), topup: () => this.#networks(ctx), orders: () => this.#orders(ctx) }[name]?.() ?? this.#home(ctx);
+    return { buy: () => this.#services(ctx), topup: () => this.#networks(ctx), help: () => this.#help(ctx), orders: () => this.#orders(ctx) }[name]?.() ?? this.#home(ctx);
   }
 
   async #callback(ctx, data) {
@@ -130,6 +132,7 @@ export class Bot {
       case 'd': return this.#deposit(ctx, a, parseUsd(b));
       case 'check': return this.#checkDeposit(ctx, Number(a));
       case 'dx': return this.#cancelDeposit(ctx, Number(a));
+      case 'help': return this.#help(ctx);
       case 'noop': return undefined;
       default: return this.#home(ctx);
     }
@@ -139,17 +142,28 @@ export class Bot {
 
   #terms(ctx) {
     const m = t(ctx.user);
-    return this.#show(ctx, m.terms, [ctx.user.terms_at ? [button(m.menu, 'home')] : [button(m.accept, 'accept')], [button(m.language, 'lang')]]);
+    return this.#show(ctx, m.terms, [ctx.user.terms_at ? [button(m.menu, 'home')] : [button(m.accept, 'accept', 'success')], [button(m.language, 'lang')]]);
   }
 
   #home(ctx) {
     const m = t(ctx.user);
     this.#expect(ctx, null);
-    return this.#show(ctx, m.home(esc(ctx.user.name), usd(ctx.user.balance)), [
-      [button(m.buy, 'buy')],
+    const { n: waiting } = this.db.get("SELECT COUNT(*) AS n FROM orders WHERE user_id = ? AND status IN ('buying','active')", ctx.user.id);
+    return this.#show(ctx, m.home({ name: esc(ctx.user.name), balance: usd(ctx.user.balance), waiting, paused: this.#paused }), [
+      [button(m.buy, 'buy', 'primary')],
       [button(m.topup, 'topup'), button(m.orders, 'orders')],
-      [button(m.language, 'lang'), ...(this.config.support ? [{ text: m.support, url: `https://t.me/${this.config.support}` }] : [])],
-    ]);
+      [button(m.howTo, 'help'), button(m.language, 'lang')],
+      ...(this.config.support ? [[this.#support(m)]] : []),
+    ], 'home');
+  }
+  #support(m) { return { text: m.support, url: `https://t.me/${this.config.support}` }; }
+
+  #help(ctx) {
+    const m = t(ctx.user);
+    this.#expect(ctx, null);
+    return this.#show(ctx, m.help({ minutes: this.config.depositTtlMs / 60_000 }), [
+      ...(this.config.support ? [[this.#support(m)]] : []), [button(m.menu, 'home')],
+    ], 'help');
   }
 
   #allowed(service) { return service && !this.config.blockedServices?.test(service.name); }
@@ -157,14 +171,18 @@ export class Bot {
     const service = (await this.catalog.services()).find((s) => s.id === id);
     return this.#allowed(service) ? service : null;
   }
-  #serviceButtons(services) { return rows(services.map((s) => button(short(s.name.split(' / ')[0]), `s:${s.id}:0`)), 2); }
+  #serviceButtons(services, icon) {
+    return rows(services.map((s) => button(`${icon ?? ICONS[s.id] ?? '🔹'} ${short(s.name.split(' / ')[0], 22)}`, `s:${s.id}:0`)), 2);
+  }
 
   async #services(ctx) {
     const m = t(ctx.user);
     this.#expect(ctx, null);
     const all = await this.catalog.services();
-    const popular = POPULAR.map((id) => all.find((s) => s.id === id)).filter((s) => this.#allowed(s));
-    return this.#show(ctx, m.pickService, [...this.#serviceButtons(popular), [button(m.menu, 'home')]]);
+    const pick = (ids) => ids.map((id) => all.find((s) => s.id === id)).filter((s) => this.#allowed(s));
+    const used = this.db.all('SELECT service_id AS id FROM orders WHERE user_id = ? GROUP BY service_id ORDER BY MAX(created_at) DESC LIMIT 2', ctx.user.id).map((o) => o.id);
+    const popular = pick(POPULAR.filter((id) => !used.includes(id)));
+    return this.#show(ctx, m.pickService, [...this.#serviceButtons(pick(used), '🕘'), ...this.#serviceButtons(popular), [button(m.menu, 'home')]]);
   }
 
   async #search(ctx, text) {
@@ -215,13 +233,15 @@ export class Bot {
       const price = usd(quote.price);
       const label = !single ? m.server(offer.server, price, tier === 'best')
         : tier === 'best' ? m.best(price) : options.length > 1 ? m.cheap(price) : m.only(price);
-      return [button(label, `q:${quote.id}`)];
+      return [button(label, `q:${quote.id}`, tier === 'best' ? 'primary' : 'success')];
     });
+    const missing = this.#sell(options[0].cost) - ctx.user.balance;
     const stock = offers.reduce((sum, o) => (sum === null || o.stock === null ? null : sum + o.stock), 0);
     return this.#show(ctx, m.confirm({
-      service: esc(service.name), country: `${flag(country.iso)} ${esc(country.name)}`, success: single?.successRate ?? null,
+      service: esc(service.name), country: `${flag(country.iso)} ${esc(country.name)}`, success: single?.successRate ?? null, bar: meter(single?.successRate ?? 0),
       stock: stock?.toLocaleString('en-US') ?? null, balance: usd(ctx.user.balance),
-    }), [...buttons, nav]);
+      missing: missing > 0 ? usd(missing) : null,
+    }), [...buttons, ...(missing > 0 ? [[button(m.topup, 'topup', 'primary')]] : []), nav]);
   }
 
   async #purchase(ctx, quoteId) {
@@ -245,7 +265,7 @@ export class Bot {
     }
     if (result.order.status === 'buying') return this.#show(ctx, m.buyingLong, [[button(m.orders, 'orders')]]);
     const card = this.#orderCard(ctx.user, result.order);
-    await this.#show(ctx, card.text, card.keyboard);
+    await this.#show(ctx, card.text, card.keyboard, card.cover);
     this.db.run('UPDATE orders SET message_id = ? WHERE id = ?', ctx.messageId, quoteId);
     return undefined;
   }
@@ -254,21 +274,23 @@ export class Bot {
     const m = t(user);
     const text = m.order[o.status]({
       service: esc(o.service), country: esc(o.country), phone: esc(o.phone), code: esc(o.code), sms: esc(o.sms),
-      price: usd(o.price), minutes: o.expires_at ? minutesLeft(o.expires_at) : 0,
+      price: usd(o.price), left: this.#left(user, o.expires_at ?? Date.now()),
     });
     const keyboard = [];
     if (o.status === 'completed') keyboard.push([copyButton(m.copyCode(o.code), o.code), copyButton(m.copyPhone, o.phone)]);
-    if (o.status === 'active') keyboard.push([copyButton(m.copyPhone, o.phone)], [button(m.refresh, `o:${o.id}`), button(m.cancel, `x:${o.id}`)]);
-    else if (o.status !== 'buying') keyboard.push([button(m.again, `c:${o.service_id}:${o.country_id}`)]);
+    if (o.status === 'active') keyboard.push([copyButton(m.copyPhone, o.phone)], [button(m.refresh, `o:${o.id}`), button(m.cancel, `x:${o.id}`, 'danger')]);
+    else if (o.status !== 'buying') keyboard.push([button(m.again, `c:${o.service_id}:${o.country_id}`, 'primary')]);
     keyboard.push([button(m.orders, 'orders'), button(m.menu, 'home')]);
-    return { text, keyboard };
+    return { text, keyboard, cover: { completed: 'code', refunded: 'refund' }[o.status] };
   }
+
+  #left(user, at) { return timeTag(at, 'r', t(user).inMinutes(minutesLeft(at))); }
 
   #orders(ctx) {
     const m = t(ctx.user);
     this.#expect(ctx, null);
     const list = this.orders.recent(ctx.user.id);
-    if (!list.length) return this.#show(ctx, m.noOrders, [[button(m.buy, 'buy')], [button(m.menu, 'home')]]);
+    if (!list.length) return this.#show(ctx, m.noOrders, [[button(m.buy, 'buy', 'primary')], [button(m.menu, 'home')]]);
     const icon = { buying: '⏳', active: '📲', completed: '✅', refunded: '↩️' };
     return this.#show(ctx, m.ordersTitle, [
       ...list.map((o) => [button(`${icon[o.status]} ${short(o.service.split(' / ')[0], 18)} · ${o.phone ?? short(o.country, 14)} · ${usd(o.price)}`, `o:${o.id}`)]),
@@ -280,7 +302,7 @@ export class Bot {
     const order = this.orders.get(id, ctx.user.id);
     if (!order) return this.#orders(ctx);
     const card = this.#orderCard(ctx.user, order);
-    return this.#show(ctx, card.text, card.keyboard);
+    return this.#show(ctx, card.text, card.keyboard, card.cover);
   }
 
   async #cancelOrder(ctx, id) {
@@ -298,9 +320,13 @@ export class Bot {
     this.#expect(ctx, null);
     const networks = this.deposits.networks;
     if (!networks.length) return this.#show(ctx, m.noNetworks, [[button(m.menu, 'home')]]);
-    return this.#show(ctx, m.pickNetwork(usd(ctx.user.balance)), [
+    const log = this.db.all('SELECT * FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT 5', ctx.user.id).map((l) => {
+      const day = new Date(l.created_at).toISOString().slice(5, 10);
+      return `${timeTag(l.created_at, 'd', day)} · ${m.ledger[l.kind] ?? l.kind} · <b>${l.delta > 0 ? '+' : ''}${usd(l.delta)}</b>`;
+    }).join('\n');
+    return this.#show(ctx, m.pickNetwork(usd(ctx.user.balance), log), [
       ...networks.map((n) => [button(`${n === 'bep20' ? '🟡' : '🔴'} USDT · ${NETWORKS[n]}`, `n:${n}`)]), [button(m.menu, 'home')],
-    ]);
+    ], 'wallet');
   }
 
   #amounts(ctx, network) {
@@ -322,10 +348,10 @@ export class Bot {
     const { deposit, error } = this.deposits.create(ctx.user.id, network, amount);
     if (error) return this.#show(ctx, m.tooManyDeposits, [[button(m.menu, 'home')]]);
     const address = this.config.wallets[network];
-    const text = m.deposit({ network: NETWORKS[network], amount: fmt(deposit.amount), address, minutes: minutesLeft(deposit.expires_at) });
+    const text = m.deposit({ network: NETWORKS[network], amount: fmt(deposit.amount), address, left: this.#left(ctx.user, deposit.expires_at) });
     const keyboard = [
       [copyButton(m.copyAmount, fmt(deposit.amount)), copyButton(m.copyAddress, address)],
-      [button(m.paid, `check:${deposit.id}`)], [button(m.cancelDeposit, `dx:${deposit.id}`)],
+      [button(m.paid, `check:${deposit.id}`, 'success')], [button(m.cancelDeposit, `dx:${deposit.id}`, 'danger')],
     ];
     try {
       const sent = await this.#sendQr(ctx.user.id, address, text, keyboard);
@@ -344,7 +370,7 @@ export class Bot {
    * an amount (EIP-681) are ignored or misread by many of them.
    */
   async #sendQr(userId, address, text, keyboard) {
-    const key = `qr:${address}`;
+    const key = `qr2:${address}`;
     const known = this.db.getMeta(key); // Telegram keeps the picture, so it is uploaded only once
     if (known) {
       try { return await this.tg.photo(userId, known, text, keyboard); } catch (error) { if (error.code !== 400) throw error; }
@@ -376,8 +402,8 @@ export class Bot {
     const m = t(user);
     const card = reason ? { text: m.failed[reason], keyboard: [[button(m.menu, 'home')]] } : this.#orderCard(user, order);
     try {
-      if (order.message_id) await this.tg.edit(user.id, order.message_id, card.text, card.keyboard);
-      else await this.tg.send(user.id, card.text, card.keyboard);
+      if (order.message_id) await this.tg.edit(user.id, order.message_id, card.text, card.keyboard, card.cover);
+      else await this.tg.send(user.id, card.text, card.keyboard, card.cover);
       // Edits are silent, so a code also gets its own message.
       if (event === 'code') await this.tg.send(user.id, m.codeArrived(esc(order.service), esc(order.code)), [[copyButton(m.copyCode(order.code), order.code)]]);
     } catch (error) { console.error('Notify:', error.message); }
@@ -386,14 +412,14 @@ export class Bot {
   async notifyDeposit(event, deposit) {
     const user = this.#load(deposit.user_id);
     const m = t(user);
-    const done = [[button(m.buy, 'buy')], [button(m.menu, 'home')]];
+    const done = [[button(m.buy, 'buy', 'primary')], [button(m.menu, 'home')]];
     try {
       if (event === 'expired') {
         if (deposit.message_id) await this.tg.edit(user.id, deposit.message_id, m.depositExpired(fmt(deposit.amount)), [[button(m.topup, 'topup')], [button(m.menu, 'home')]]);
         return;
       }
       if (deposit.message_id) await this.tg.delete(user.id, deposit.message_id);
-      await this.tg.send(user.id, m.depositPaid(usd(deposit.amount), usd(user.balance)), done);
+      await this.tg.send(user.id, m.depositPaid(usd(deposit.amount), usd(user.balance)), done, 'paid');
     } catch (error) { console.error('Notify:', error.message); }
   }
 

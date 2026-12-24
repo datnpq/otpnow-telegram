@@ -39,6 +39,7 @@ Minh hoạ cách xử lý tiền thật và API không ổn định mà không l
 - 🌍 Toàn bộ danh mục SMSPool: hơn 1.400 dịch vụ, tìm kiếm được, quốc gia xếp theo giá
 - 🔀 Nguồn số thứ hai (tuỳ chọn): thêm `HEROSMS_API_KEY` để khách so giá hai máy chủ
 - 📷 Mã QR địa chỉ ví khi nạp tiền, bot tự tạo; phí chuyển do người nạp chịu
+- 🎨 Giao diện chỉn chu: ảnh bìa, nút màu, lịch sử ví, trang hướng dẫn
 - ⏸ Chế độ tạm dừng (`PAUSED` hoặc `/pause`) và danh sách nước không bán (`BLOCKED_COUNTRIES`, mặc định `TH`)
 - 📈 Giá, tồn kho và tỉ lệ thành công theo thời gian thực; chọn *rẻ nhất* hoặc *tỉ lệ cao nhất*
 - ⚡️ Mã tự hiện trong chat, chạm một lần để sao chép

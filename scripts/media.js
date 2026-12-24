@@ -2,7 +2,7 @@
 // tests, then drawing the resulting chat. Needs Playwright (Chromium) and ffmpeg; neither is
 // needed to run the bot.   Usage: node scripts/media.js
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,27 +10,33 @@ import { bscLog, harness } from '../test/mock.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const OUT = new URL('../docs/assets/', import.meta.url).pathname;
-mkdirSync(OUT, { recursive: true });
+const COVERS = join(OUT, 'bot');
+mkdirSync(COVERS, { recursive: true });
 const tmp = mkdtempSync(join(tmpdir(), 'media-'));
 const browser = await chromium.launch();
 
 const FONT = "font-family:Inter,'Noto Color Emoji',sans-serif";
 const BOLT = '<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M13.5 2 4 13.6h6.2L9 22l10-12.4h-6.6z" fill="#fff"/></svg>';
 
-const chatCss = `*{box-sizing:border-box;margin:0}body{${FONT};width:390px;height:600px;background:#0e1621;color:#fff;font-size:14px;line-height:1.42;overflow:hidden;display:flex;flex-direction:column}
+const chatCss = `*{box-sizing:border-box;margin:0}body{${FONT};width:390px;height:100vh;background:#0e1621;color:#fff;font-size:14px;line-height:1.42;overflow:hidden;display:flex;flex-direction:column}
 header{display:flex;align-items:center;gap:11px;padding:11px 14px;background:#17212b;border-bottom:1px solid #0b121a}.ava{width:38px;height:38px;border-radius:50%;padding:8px;background:linear-gradient(135deg,#2aabee,#7c5cff)}
 header b{display:block;font-size:15px}header small{color:#7f91a4;font-size:12px}
 main{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:9px;padding:10px 12px;overflow:hidden;background:radial-gradient(circle at 20% 10%,#16263a,#0e1621 60%)}
 .m{max-width:94%;width:350px;align-self:flex-start}.t{background:#182533;border-radius:14px 14px 6px 6px;padding:9px 12px;white-space:pre-wrap;overflow-wrap:anywhere}.m.solo .t{border-radius:14px 14px 14px 4px}
+.t.pic{border-radius:14px 14px 0 0;padding:0}.t.pic img{display:block;width:100%;border-radius:14px 14px 0 0}.t.pic+.t{border-radius:0 0 6px 6px}.t.pic.qr{text-align:center;background:#3b82f6}.t.pic.qr img{width:176px;margin:auto;border-radius:0}
+blockquote{border-left:3px solid #6ab3f3;background:#6ab3f31a;border-radius:5px;padding:5px 9px;margin:0}
 .u{align-self:flex-end;background:#2b5278;border-radius:14px 14px 4px 14px;padding:8px 13px}
 code{color:#6ab3f3;font-family:'DejaVu Sans Mono',monospace;font-size:12.5px}
 .k{display:flex;gap:4px;margin-top:4px}.k span{flex:1;min-width:0;text-align:center;background:#22364a;border-radius:7px;padding:8px 5px;font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.k .primary{background:#2f7fd6}.k .success{background:#2e9e5b}.k .danger{background:#c4474d}
 .k span.on{background:#2aabee;box-shadow:0 0 0 3px #2aabee55}
 footer{padding:9px 14px;background:#17212b;color:#7f91a4;font-size:11.5px;text-align:center}`;
 
+const dataUrl = (bytes) => `data:image;base64,${Buffer.from(bytes).toString('base64')}`;
+const picture = (m) => (m.qr ? `<div class="t pic qr"><img src="${m.qr}"></div>` : m.cover ? `<div class="t pic"><img src="${dataUrl(readFileSync(join(COVERS, m.cover.split('/').pop())))}"></div>` : '');
 const drawChat = (messages, pressed) => `<style>${chatCss}</style><header><div class="ava">${BOLT}</div><div><b>OTP Now</b><small>bot</small></div></header><main>${messages.map((m, i) => (m.user
   ? `<div class="u">${m.text}</div>`
-  : `<div class="m ${m.keyboard.length ? '' : 'solo'}"><div class="t">${m.text}</div>${m.keyboard.map((r) => `<div class="k">${r.map((b) => `<span class="${i === messages.length - 1 && pressed && b.text.includes(pressed) ? 'on' : ''}">${b.text}</span>`).join('')}</div>`).join('')}</div>`)).join('')}</main><footer>Demo data. Not a real number, code or wallet.</footer>`;
+  : `<div class="m ${m.keyboard.length ? '' : 'solo'}">${picture(m)}<div class="t">${m.text.replaceAll('</blockquote>\n\n', '</blockquote>\n')}</div>${m.keyboard.map((r) => `<div class="k">${r.map((b) => `<span class="${b.style ?? ''} ${i === messages.length - 1 && pressed && b === m.keyboard.flat().find((x) => x.text.includes(pressed)) ? 'on' : ''}">${b.text}</span>`).join('')}</div>`).join('')}</div>`)).join('')}</main><footer>Demo data. Not a real number, code or wallet.</footer>`;
 
 /** Encode [html, seconds] frames as a GIF. */
 async function gif(name, frames, width, height, scale = 2) {
@@ -48,33 +54,73 @@ async function gif(name, frames, width, height, scale = 2) {
   writeFileSync(concat, list.join('\n'));
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', concat, '-vf', 'split[a][b];[a]palettegen=max_colors=160:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle', '-fps_mode', 'vfr', '-loop', '0', join(OUT, `${name}.gif`)]);
 }
-async function png(name, html, width, height, scale = 2) {
+async function png(name, html, width, height, scale = 2, jpeg = false) {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
   await page.setContent(html);
-  await page.screenshot({ path: join(OUT, `${name}.png`) });
+  await page.screenshot(jpeg ? { path: join(OUT, `${name}.jpg`), quality: 88 } : { path: join(OUT, `${name}.png`) });
   await page.close();
 }
 
 /** Play a scenario and collect one frame per visible state. */
-async function record(name, lang, scenario) {
+async function record(name, lang, scenario, height = 640) {
   const h = await harness({ ADMIN_IDS: '' });
   const user = h.person(7, lang, lang === 'vi' ? 'Minh' : 'Alex');
   const frames = [];
   const visible = () => [...h.state.chat.values()].sort((a, b) => a.id - b.id);
   const snap = (seconds = 1.6, pressed) => frames.push([drawChat(visible(), pressed), seconds]);
+  /** Uploaded pictures arrive as files; turn them into something a page can show. */
+  const develop = async () => { for (const m of h.state.chat.values()) if (m.photo?.arrayBuffer) m.qr ??= dataUrl(await m.photo.arrayBuffer()); };
   await user.say('/start');
   await user.press('accept');
   await h.app.deposits.tick();
   await scenario({
     h, user, snap,
-    tap: async (label, seconds) => { snap(0.45, label); await user.tap(label); snap(seconds); },
+    tap: async (label, seconds) => { snap(0.45, label); await user.tap(label); await develop(); snap(seconds); },
     say: async (text, seconds) => { const id = h.state.nextMessage++; h.state.chat.set(id, { id, user: true, text }); snap(0.5); await user.say(text); snap(seconds); },
-    still: (file) => png(file, drawChat(visible()), 390, 600),
+    still: (file) => png(file, drawChat(visible()), 390, height),
   });
-  await gif(name, frames, 390, 600, 1.5);
+  await gif(name, frames, 390, height, 1.5);
   h.close();
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- covers of the bot's main screens ----------
+const COVER = {
+  home: ['#2aabee', '#7c5cff', `<div class="cells">${'<i>•</i>'.repeat(5)}</div>`],
+  wallet: ['#26a17b', '#2aabee', '<div class="coin">₮</div><div class="coin small">$</div>'],
+  code: ['#16a34a', '#2dd4bf', `<div class="cells ok">${'<i>✓</i>'.repeat(5)}</div>`],
+  paid: ['#16a34a', '#26a17b', '<div class="coin">₮</div><div class="coin small">✓</div>'],
+  refund: ['#6366f1', '#2aabee', '<div class="coin">↩</div><div class="coin small">$</div>'],
+  paused: ['#475569', '#6366f1', '<div class="bars"><i></i><i></i></div>'],
+  help: ['#7c5cff', '#ec4899', '<div class="steps"><i>1</i><b></b><i>2</i><b></b><i>3</i><b></b><i>✓</i></div>'],
+};
+const cover = ([a, b, art]) => `<style>*{box-sizing:border-box;margin:0}body{${FONT};width:1200px;height:480px;overflow:hidden;position:relative;color:#fff;background:linear-gradient(120deg,#0b1220,#111c36 60%,#1a1746)}
+.g{position:absolute;border-radius:50%;filter:blur(90px)}.brand{position:absolute;left:64px;top:52px;display:flex;align-items:center;gap:18px;font-size:38px;font-weight:800;letter-spacing:-1px}.logo{width:60px;height:60px;padding:12px;border-radius:17px;background:linear-gradient(135deg,#2aabee,#7c5cff)}
+.art{position:absolute;inset:90px 0 0;display:flex;align-items:center;justify-content:center;gap:30px}i{font-style:normal}
+.cells{display:flex;gap:20px}.cells i{width:118px;height:140px;border-radius:28px;background:#ffffff12;border:2px solid #ffffff30;display:grid;place-items:center;font-size:74px;font-weight:800;box-shadow:0 24px 60px #0007}.cells.ok i{background:linear-gradient(145deg,${a},${b});border-color:#ffffff50}
+.coin{width:210px;height:210px;border-radius:50%;display:grid;place-items:center;font-size:120px;font-weight:800;background:linear-gradient(145deg,${a},${b});border:7px solid #ffffff38;box-shadow:0 24px 70px #0008}.coin.small{width:116px;height:116px;font-size:62px;margin:110px 0 0 -72px;background:#0f1a30;border-color:${b}}
+.bars{display:flex;gap:34px}.bars i{width:58px;height:190px;border-radius:20px;background:linear-gradient(${a},${b});border:2px solid #ffffff40;box-shadow:0 24px 60px #0007}
+.steps{display:flex;align-items:center}.steps i{width:132px;height:132px;border-radius:50%;display:grid;place-items:center;font-size:62px;font-weight:800;background:linear-gradient(145deg,${a},${b});border:4px solid #ffffff38;box-shadow:0 24px 60px #0007}.steps b{width:84px;height:8px;background:#ffffff38}</style>
+<div class="g" style="width:620px;height:420px;left:290px;top:120px;background:${a};opacity:.38"></div><div class="g" style="width:460px;height:380px;right:-60px;top:-140px;background:${b};opacity:.42"></div>
+<div class="brand"><div class="logo">${BOLT}</div>OTP Now</div><div class="art">${art}</div>`;
+await Promise.all(Object.entries(COVER).map(([name, spec]) => png(`bot/${name}`, cover(spec), 1200, 480, 1, true)));
+
+// ---------- animated avatar (upload it with setMyProfilePhoto) ----------
+const avatar = (p) => { // p: 0..1, loops
+  const wave = (1 - Math.cos(p * 2 * Math.PI)) / 2;
+  const ring = (q) => `<div style="position:absolute;inset:${150 - q * 190}px;border-radius:50%;border:5px solid #fff;opacity:${0.4 * (1 - q) * Math.min(1, q * 6)}"></div>`;
+  return `<style>*{margin:0}body{width:640px;height:640px;overflow:hidden;position:relative;background:linear-gradient(${135 + wave * 30}deg,#2aabee,#7c5cff)}</style>${ring(p)}${ring((p + 0.5) % 1)}
+<div style="position:absolute;inset:${150 - wave * 10}px;filter:drop-shadow(0 14px 26px #0006)">${BOLT}</div>`;
+};
+{
+  const page = await browser.newPage({ viewport: { width: 640, height: 640 } });
+  for (let i = 0; i < 72; i++) {
+    await page.setContent(avatar(i / 72));
+    await page.screenshot({ path: join(tmp, `avatar-${String(i).padStart(3, '0')}.png`) });
+  }
+  await page.close();
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '24', '-i', join(tmp, 'avatar-%03d.png'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', '-movflags', '+faststart', '-an', join(COVERS, 'avatar.mp4')]);
+}
 
 const buying = [
   record('demo-buy', 'en', async ({ h, user, snap, tap, still }) => {
@@ -94,7 +140,7 @@ const buying = [
     h.state.head = 1010; h.state.logs = [bscLog(amount)];
     snap(0.45, 'I have paid');
     await h.app.deposits.tick(); await wait(50); snap(3.2);
-  }),
+  }, 760),
   record('demo-refund', 'en', async ({ user, snap, tap }) => {
     user.fund(12_500_000); await user.press('c:1012:9');
     snap(1.5); await tap('Best success', 2); await tap('Cancel', 2.6); await tap('Menu', 2.2);
