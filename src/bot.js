@@ -16,6 +16,9 @@ const rows = (items, width) => Array.from({ length: Math.ceil(items.length / wid
 const minutesLeft = (ts) => Math.max(0, Math.ceil((ts - Date.now()) / 60_000));
 const norm = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
+/** Kinds of messages for admins. */
+const ALERTS = { balance: 'Low provider balance', provider: 'Provider errors', orders: 'Orders to check', payments: 'Unmatched payments' };
+
 export class Bot {
   #queues = new Map(); // user id -> promise: one user's updates run in order
   #rate = new Map();
@@ -120,6 +123,10 @@ export class Bot {
       return this.#home(ctx);
     }
     if (action === 'give' && this.config.adminIds.includes(ctx.user.id)) return this.#give(ctx, Number(a), Number(b));
+    if (action === 'alert' && Object.hasOwn(ALERTS, a) && this.config.adminIds.includes(ctx.user.id)) {
+      this.db.setMeta(`notify:${a}:${ctx.user.id}`, b === '1' ? '1' : '0');
+      return this.#alerts(ctx);
+    }
     if (!ctx.user.terms_at) return this.#terms(ctx);
     if (this.#closedFor(ctx.user) && ['buy', 's', 'c', 'q', 'topup', 'n', 'd'].includes(action)) return this.#closed(ctx);
     switch (action) {
@@ -426,14 +433,19 @@ export class Bot {
     } catch (error) { console.error('Notify:', error.message); }
   }
 
+  /** Each admin chooses their own alerts; low balances are off until asked for. */
+  #wants(adminId, kind) { return (this.db.getMeta(`notify:${kind}:${adminId}`) ?? (kind === 'balance' ? '0' : '1')) === '1'; }
+
   /** With a key, the same alert is sent at most once an hour. */
-  alertAdmins(text, key) {
+  alertAdmins(kind, text, key) {
     console.warn(text);
+    const admins = this.config.adminIds.filter((id) => this.#wants(id, kind));
+    if (!admins.length) return;
     if (key) {
       if (Date.now() - Number(this.db.getMeta(`alert:${key}`) ?? 0) < 3_600_000) return;
       this.db.setMeta(`alert:${key}`, Date.now());
     }
-    for (const id of this.config.adminIds) this.tg.send(id, esc(text)).catch((e) => console.error('Alert:', e.message));
+    for (const id of admins) this.tg.send(id, esc(text)).catch((e) => console.error('Alert:', e.message));
   }
 
   // ---------- admin ----------
@@ -456,7 +468,15 @@ export class Bot {
   notifyUnmatched(transfer) {
     console.warn(`Unmatched ${transfer.network} transfer ${transfer.txid}: ${usd(transfer.amount)}`);
     const { text, keyboard } = this.#unmatchedCard(transfer);
-    for (const id of this.config.adminIds) this.tg.send(id, text, keyboard).catch((e) => console.error('Alert:', e.message));
+    for (const id of this.config.adminIds.filter((admin) => this.#wants(admin, 'payments'))) this.tg.send(id, text, keyboard).catch((e) => console.error('Alert:', e.message));
+  }
+
+  #alerts(ctx) {
+    return this.#show(ctx, '🔔 <b>Alerts</b>\n\nTap to turn on or off. This only changes the messages <b>you</b> get.\n\n<blockquote>/stats shows provider balances and /unmatched shows open payments, even when their alerts are off.</blockquote>',
+      Object.entries(ALERTS).map(([kind, label]) => {
+        const on = this.#wants(ctx.user.id, kind);
+        return [button(`${on ? '🔔' : '🔕'} ${label}: ${on ? 'ON' : 'OFF'}`, `alert:${kind}:${on ? 0 : 1}`, on ? 'success' : undefined)];
+      }));
   }
 
   async #give(ctx, transferId, userId) {
@@ -478,7 +498,7 @@ export class Bot {
     const target = Number(args[0]);
     switch (name) {
       case 'admin':
-        return reply('🛠 <b>Admin</b>\n/stats\n/balances [PAGE] (who still has money here)\n/user ID\n/credit ID AMOUNT (negative to debit)\n/unmatched (payments without an owner)\n/assign TXID USER_ID\n/ban ID · /unban ID\n/pause · /resume');
+        return reply('🛠 <b>Admin</b>\n/stats\n/balances [PAGE] (who still has money here)\n/user ID\n/credit ID AMOUNT (negative to debit)\n/unmatched (payments without an owner)\n/assign TXID USER_ID\n/ban ID · /unban ID\n/alerts (choose your notifications)\n/pause · /resume');
       case 'stats': {
         const users = this.db.get('SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS owed FROM users');
         const sold = this.db.get("SELECT COUNT(*) AS n, COALESCE(SUM(price), 0) AS revenue, COALESCE(SUM(cost), 0) AS cost FROM orders WHERE status = 'completed'");
@@ -516,6 +536,7 @@ export class Bot {
         const result = await this.#assign(String(args[0] ?? ''), Number(args[1]) || 0);
         return reply(result ? `Credited ${usd(result.amount)}.` : 'No unassigned transfer with that txid, or unknown user.');
       }
+      case 'alerts': return this.#alerts(ctx).then(() => true);
       case 'unmatched': {
         const list = this.deposits.waiting();
         if (!list.length) return reply('No unmatched payments.');

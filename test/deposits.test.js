@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
+import { fmt } from '../src/money.js';
 import { bscLog, harness, tronTransfer, WALLET } from './mock.js';
 
 let h; let user;
@@ -177,7 +178,7 @@ test('a rounded payment is credited by an admin with one tap, once', async () =>
   const alert = admin.last();
   assert.match(alert.text, /Unmatched payment: \$5\.00/);
   const buttons = alert.keyboard.flat().filter((b) => b.callback_data);
-  assert.deepEqual(buttons.map((b) => b.text), [`✅ Alex · ${(d.amount / 1e6).toFixed(6)} · 7`.replace(/0+ ·/, (z) => z)]);
+  assert.deepEqual(buttons.map((b) => b.text), [`✅ Alex · ${fmt(d.amount)} · 7`]);
   assert.ok(buttons[0].callback_data.length <= 64);
 
   await user.press(buttons[0].callback_data); // not an admin

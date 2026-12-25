@@ -19,7 +19,7 @@ export function createApp(config, driver) {
     ...(config.herosmsKey && { herosms: new HeroSms(config.herosmsKey, config.herosmsUrl) }),
   };
   const bot = new Bot({ tg, db, pools, catalog: new Catalog(pools, config.blockedCountries), config });
-  const alertAdmins = (text, key) => bot.alertAdmins(text, key);
+  const alertAdmins = (...args) => bot.alertAdmins(...args);
   const scanners = {
     ...(config.wallets.bep20 && { bep20: new BscScanner({ address: config.wallets.bep20, rpcUrls: config.bscRpcUrls, db }) }),
     ...(config.wallets.trc20 && { trc20: new TronScanner({ address: config.wallets.trc20, url: config.tronUrl, apiKey: config.tronKey, db }) }),
@@ -33,9 +33,9 @@ export function createApp(config, driver) {
     await Promise.all(Object.entries(pools).map(async ([id, pool]) => {
       try {
         const balance = await pool.balance();
-        if (balance < config.lowBalance) alertAdmins(`🏦 ${pool.name} balance is low: ${usd(balance)}. Top it up or purchases will fail.`, `low-balance:${id}`);
+        if (balance < config.lowBalance) alertAdmins('balance', `🏦 ${pool.name} balance is low: ${usd(balance)}. Top it up or purchases will fail.`, `low-balance:${id}`);
       } catch (error) {
-        if (error.definite) alertAdmins(`⚠️ ${pool.name} rejects our requests: ${error.message}`, `rejected:${id}`);
+        if (error.definite) alertAdmins('provider', `⚠️ ${pool.name} rejects our requests: ${error.message}`, `rejected:${id}`);
         else console.error(`${pool.name} balance:`, error.message);
       }
     }));

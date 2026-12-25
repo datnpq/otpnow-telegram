@@ -86,19 +86,19 @@ export class Orders {
       if (error.definite) {
         this.#refund(order.id);
         if (!['OUT_OF_STOCK', 'PRICE_NOT_FOUND'].includes(error.type)) {
-          this.alertAdmins(`⚠️ ${provider} refused order ${order.id}: ${error.type ?? ''} ${error.message}`, `${order.provider}:${error.type}`);
+          this.alertAdmins('provider', `⚠️ ${provider} refused order ${order.id}: ${error.type ?? ''} ${error.message}`, `${order.provider}:${error.type}`);
           return 'unavailable';
         }
         return 'stock';
       }
       if (!pool.idempotent) {
         this.#refund(order.id);
-        this.alertAdmins(`⚠️ Order ${order.id} refunded: ${provider} gave no clear answer (${error.message}). If a number was bought, ${provider} refunds it when no code arrives.`, `${order.provider}:unknown`);
+        this.alertAdmins('orders', `⚠️ Order ${order.id} refunded: ${provider} gave no clear answer (${error.message}). If a number was bought, ${provider} refunds it when no code arrives.`, `${order.provider}:unknown`);
         return 'unavailable';
       }
       if (Date.now() - order.created_at > GIVE_UP_AFTER) {
         this.#refund(order.id);
-        this.alertAdmins(`⚠️ Order ${order.id} refunded after repeated ${provider} failures (${error.message}). Check your ${provider} history for an orphaned number.`);
+        this.alertAdmins('orders', `⚠️ Order ${order.id} refunded after repeated ${provider} failures (${error.message}). Check your ${provider} history for an orphaned number.`);
         return 'unavailable';
       }
       console.error(`Purchase ${order.id} has an unknown outcome, will retry:`, error.message);
@@ -164,7 +164,7 @@ export class Orders {
     if (!pool) {
       for (const order of orders.filter((o) => Date.now() > o.expires_at)) {
         if (!this.#refund(order.id)) continue;
-        this.alertAdmins(`⚠️ Order ${order.id} refunded: its provider (${order.provider}) is no longer configured.`);
+        this.alertAdmins('orders', `⚠️ Order ${order.id} refunded: its provider (${order.provider}) is no longer configured.`);
         await this.notify('refunded', this.get(order.id, order.user_id));
       }
       return;
@@ -195,7 +195,7 @@ export class Orders {
     if (!result && overdue > GIVE_UP_AFTER) {
       // No code reached the customer, so they get their money back; the operator reconciles.
       result = this.#refund(order.id) ? 'refunded' : 'closed';
-      this.alertAdmins(`⚠️ Order ${order.id} (${this.pools[order.provider].name} ${order.provider_id}, ${usd(order.cost ?? 0)}) expired with no clear result. Customer refunded; please check the provider.`);
+      this.alertAdmins('orders', `⚠️ Order ${order.id} (${this.pools[order.provider].name} ${order.provider_id}, ${usd(order.cost ?? 0)}) expired with no clear result. Customer refunded; please check the provider.`);
     }
     if (result === 'refunded') await this.notify('refunded', this.get(order.id, order.user_id));
   }

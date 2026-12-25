@@ -220,6 +220,7 @@ Everything is set in `.env`; see [`.env.example`](.env.example) for the full lis
 | `/balances [PAGE]` | Everyone who still has a balance, largest first |
 | `/user ID` | Balance and recent ledger entries |
 | `/credit ID AMOUNT` | Adjust a balance (negative to debit) |
+| `/alerts` | Turn your own notifications on or off; low provider balance is off by default |
 | `/unmatched` | Payments without an owner, with a button for each likely payer |
 | `/assign TXID USER_ID` | Give an unmatched payment to its owner, once |
 | `/ban ID` · `/unban ID` | Block or restore access |

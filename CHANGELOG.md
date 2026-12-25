@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0
+
+- `/alerts`: each admin turns their own notifications on or off. Low provider balance is now off by default
+
 ## 1.6.1
 
 - Payment amounts are now slightly above the round figure (5.001234) instead of below it

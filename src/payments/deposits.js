@@ -103,7 +103,7 @@ export class Deposits {
     const waiting = this.db.get("SELECT 1 FROM deposits WHERE network = ? AND status <> 'paid' AND created_at > ? LIMIT 1", network, Date.now() - MATCH_WINDOW);
     if (!waiting) return this.scanners[network].skip();
     const gap = await this.scanners[network].scan((t) => this.apply(t));
-    if (gap) this.alertAdmins(`⚠️ The bot was offline too long: ${network.toUpperCase()} blocks ${gap[0]}-${gap[1]} were not scanned. Check your wallet for payments and use /credit.`);
+    if (gap) this.alertAdmins('payments', `⚠️ The bot was offline too long: ${network.toUpperCase()} blocks ${gap[0]}-${gap[1]} were not scanned. Check your wallet for payments and use /credit.`);
   }
 
   async tick() {
